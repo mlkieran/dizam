@@ -1,0 +1,11 @@
+--- decode core (tiers 1-2) ---
+plan layout, real counts            34884   = lt 1536 + fixed 536 + root 10240 + sel 9928 + sm/fb/fn 208 + dsc 12436
+recommended                         30956   = lt 912 + fixed 536 + rk 800 + root 3128 + sel 9928 + sm/fb/fn 272 + row 12436 + shape 2944
+plan estimate 45032 ; real-count baseline 34884 ; recommended 30956 ; saved vs plan 14076 ; saved vs real-count baseline 3928
+--- detail (tier 3) ---
+plan layout, real counts            30766   = aux 12436 + tpl 3686 + attr 9768 + flg 2560 + impl 2316
+recommended                         16810   = tpl 2166 + attr 9768 + flg 2560 + impl 2316
+plan estimate 40360 ; real-count baseline 30766 ; recommended 16810 ; saved vs plan 23550 ; saved vs real-count baseline 13956
+--- both ---  plan 85392 ; real-count baseline 65650 ; recommended 47766
+plan aux lever with real counts: aux u16 6218 + pair u32 6328 = 12546 vs aux u32 12436
+length tier: plan 2072 ; recommended 1448

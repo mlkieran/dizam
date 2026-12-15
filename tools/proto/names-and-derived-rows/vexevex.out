@@ -1,0 +1,60 @@
+B2. VEX rows 586 (1718 patterns); EVEX rows outside map 4: 979 (4782 patterns)  [mask operand ignored in the key]
+   EVEX only (no VEX mnemonic)                                            rows  582 patterns  2876
+   same mnemonic and opcode byte, map or pp differs                       rows    2 patterns     8
+   same mnemonic in VEX, different opcode                                 rows    7 patterns    25
+   same mnemonic+map+opcode+pp in VEX, operands or digit/imm differ       rows   20 patterns    92
+   twin: same map, opcode, pp, /digit, imm, operands (mask aside)         rows  368 patterns  1781
+   twins: W policy pairs:
+       evex W 0               vex W 0            80
+       evex W None            vex W None         71
+       evex W 0               vex W None         70
+       evex W 1               vex W None         53
+       evex W 1               vex W 1            49
+       evex W 0/1             vex W 0/1          16
+       evex W 0/1             vex W 0/1/None     12
+       evex W 0/1/None        vex W 0/1/None     6
+       evex W 1               vex W 0            4
+       evex W 0/None          vex W 0/None       4
+       evex W 0               vex W 0/None       3
+   twins: vector-length sets (evex, vex):
+       (128, 256, 512)        (128, 256)         222
+       (128,)                 (128,)             83
+       (128,)                 (0,)               58
+       (256, 512)             (256,)             5
+   twins: EVEX-only features on the EVEX side:
+       mask - - -                     89
+       mask bcst - -                  73
+       mask bcst rc/sae -             57
+       - - - apx-nf                   50
+       - - - -                        47
+       mask - rc/sae -                42
+       - - rc/sae -                   10
+   twins with the same W constraint on both sides: 226 of 368
+   twins needing a second W policy: 142; twins whose VL set differs: 285
+   distinct (vex isa, evex isa family) pairs among twins: 31
+   upper bound if every twin shared its row: 368 rows x 12 = 4416 bytes
+
+B3. vector-length variants (rows of the model keep VL out of the key)
+   rows with 2+ vector lengths: 984, covering 5156 patterns; rows saved by the VL fold: 1613 (x12 = 19356 bytes)
+   rows with one VL or none: 666
+   isa_set same at every VL: 208
+   isa_set varies with VL: in more than the suffix: 121
+   isa_set varies with VL: only by a _128/_256/_512 suffix: 655
+   operand-slot size shapes across VL (what the template vocabulary must express):
+       reg      VL x 1                             3738
+       mem      VL x 1                             413
+       mem      fixed 0                            413
+       reg      fixed 128                          131
+       reg      max(xmm, VL x 0.5)                 115
+       reg      non-vector (same at every VL)      87
+       mem      VL x 0.5                           33
+       mem      fixed 128                          29
+       mem      VL x 0.25                          17
+       mem      fixed 64                           17
+       mem      fixed 32                           16
+       mem      VL x 0.125                         7
+       mem      fixed 16                           4
+       mem      fixed 8                            2
+   irregular slots: 2 in 1 rows
+       irregular [(128, 64), (256, 256)]                            1  e.g. [('VMOVDDUP', '12', 'mem')]
+       irregular [(128, 64), (256, 256), (512, 512)]                1  e.g. [('VMOVDDUP', '12', 'mem')]

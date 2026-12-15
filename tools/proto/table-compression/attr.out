@@ -1,0 +1,120 @@
+distinct: G_id(isa,cat,cpl,modes,kept) 466  G_enc(pfx,misc,rex2,easz,caps) 504  flags 128  impl 193
+distinct (G_id, flags, impl) 670  (G_id,flags) 563  (flags,impl) 311  (cat,flags,impl) 406
+distinct (tpl, G_enc) 1114  (dsc, G_enc) 743  (dsc, tpl, G_enc) 1154
+distinct isa 241  (isa,cat) 376  (isa,cat,cpl,modes) 415
+shape classes X=(dsc,tpl,G_enc): 1154  meaning classes Y=(G_id,flags,impl): 670  (X,Y) pairs: 1592
+row = mnem | X | Y  -> 11 + 11 + 10 = 32 bits
+  plan (real counts): dsc u32 + aux u32 + attr 8B                                core  12436 detail  22204 total  34640
+  plan lever: dsc u32 + aux u16 + pair u32 + attr 8B                             core  12436 detail  22314 total  34750
+  D: bit-exact 29-bit row (mnem,dscidx,pairidx) + dpool + pair u32 + attr 8B     core  11742 detail  16096 total  27838
+X record needs 40 bits (17 dsc + 11 tpl off + 3 count + 9 G_enc idx); Y record needs 24 bits
+  F: bit-exact 32-bit row (mnem,X,Y); X u64; Y u32; G_enc u32; G_id u32          core  21671 detail   6560 total  28231
+  G: as F but X u32 {dscidx7, tploff11, cnt3, G_enc idx} + dpool u32             core  17523 detail   6560 total  24083
+flag records: 128 distinct, of which 106 plain strings, 21 mode/variant maps, None present: True
+   multi-group strings (IMM0/IMM1/IMMx/REP qualifiers): 4
+   actions {'u': 92, 'mod': 238, '0': 102, 'pop': 47, 'tst': 62, 'MOD': 20, '1': 3, 'U': 2, 'ah': 5}
+   flag names 27 ['AF', 'CF', 'OF', 'PF', 'SF', 'ZF', 'ac', 'af', 'cf', 'df', 'fc0', 'fc1', 'fc2', 'fc3', 'id', 'if', 'iopl', 'nt', 'of', 'pf', 'rf', 'sf', 'tf', 'vif', 'vip', 'vm', 'zf']
+   distinct masks per action column {'u': 15, 'mod': 29, '0': 18, 'pop': 3, 'tst': 13, 'MOD': 7, '1': 4, 'U': 3, 'ah': 2}  union distinct 63
+   3 bits per flag x 27 flags = 81 bits per record
+   map4 F6 /0 CTESTO imm=simm8
+   map4 F6 /1 CTESTO imm=simm8
+   map4 F7 /0 CTESTO imm=simmz
+   map4 F7 /1 CTESTO imm=simmz
+   map4 F6 /6 DIV imm=none
+   map4 F7 /6 DIV imm=none
+   map4 F6 /7 IDIV imm=none
+   map4 F7 /7 IDIV imm=none
+   map4 F7 /5 IMUL imm=none
+   map4 F6 /5 IMUL imm=none
+   map4 F6 /4 MUL imm=none
+   map4 F7 /4 MUL imm=none
+   map4 F6 /3 NEG imm=none
+   map4 F7 /3 NEG imm=none
+   map4 F6 /2 NOT imm=none
+   map4 F7 /2 NOT imm=none
+   map1 ('01', 'LGDT', True, 'none', 'any')
+   map1 ('01', 'SMSW', True, 'none', 'any')
+   map1 ('01', 'LMSW', True, 'none', 'any')
+   map1 ('01', 'VMCALL', True, 'none', 'NP')
+   map1 ('01', 'VMLAUNCH', True, 'none', 'NP')
+   map1 ('01', 'VMRESUME', True, 'none', 'NP')
+   map1 ('01', 'VMXOFF', True, 'none', 'NP')
+   map1 ('01', 'SGDT', True, 'none', 'any')
+   map1 ('01', 'LIDT', True, 'none', 'any')
+   map1 ('01', 'MONITOR', True, 'none', 'NP')
+   map1 ('01', 'MWAIT', True, 'none', 'NP')
+   map1 ('01', 'SIDT', True, 'none', 'any')
+   map1 ('01', 'INVLPG', True, 'none', 'any')
+   map1 ('01', 'SWAPGS', True, 'none', 'any')
+   map1 ('01', 'RDTSCP', True, 'none', 'any')
+   map1 ('FF', 'UD0', False, 'none', 'any')
+   map1 ('FF', 'UD0', True, 'none', 'any')
+   map1 ('78', 'VMREAD', True, 'none', 'NP')
+   map1 ('79', 'VMWRITE', True, 'none', 'NP')
+   map1 ('B8', 'POPCNT', True, 'none', 'F3')
+   map1 ('01', 'XGETBV', True, 'none', 'NP')
+   map1 ('01', 'XSETBV', True, 'none', 'NP')
+   map1 ('01', 'CLAC', True, 'none', 'NP')
+   map1 ('01', 'STAC', True, 'none', 'NP')
+   map1 ('01', 'ENCLU', True, 'none', 'NP')
+   map1 ('01', 'ENCLS', True, 'none', 'NP')
+   map1 ('01', 'VMFUNC', True, 'none', 'NP')
+   map1 ('01', 'XEND', True, 'none', 'NP')
+   map1 ('01', 'XTEST', True, 'none', 'NP')
+   map1 ('A7', 'XSTORE', True, 'none', 'noF2F3')
+   map1 ('A7', 'REP_XSTORE', True, 'none', 'F3')
+   map1 ('A7', 'REP_XCRYPTECB', True, 'none', 'F3')
+   map1 ('A7', 'REP_XCRYPTCBC', True, 'none', 'F3')
+   map1 ('A7', 'REP_XCRYPTCTR', True, 'none', 'F3')
+   map1 ('A7', 'REP_XCRYPTCFB', True, 'none', 'F3')
+   map1 ('A7', 'REP_XCRYPTOFB', True, 'none', 'F3')
+   map1 ('A6', 'REP_XSHA1', True, 'none', 'F3')
+   map1 ('A6', 'REP_XSHA256', True, 'none', 'F3')
+   map1 ('A6', 'REP_MONTMUL', True, 'none', 'F3')
+   map1 ('01', 'VMRUN', True, 'none', 'any')
+   map1 ('01', 'VMMCALL', True, 'none', 'any')
+   map1 ('01', 'VMLOAD', True, 'none', 'any')
+   map1 ('01', 'VMSAVE', True, 'none', 'any')
+   map1 ('01', 'STGI', True, 'none', 'any')
+   map1 ('01', 'CLGI', True, 'none', 'any')
+   map1 ('01', 'SKINIT', True, 'none', 'any')
+   map1 ('01', 'INVLPGA', True, 'none', 'any')
+   map1 ('78', 'EXTRQ', True, 'imm8_imm8', '66')
+   map1 ('79', 'EXTRQ', True, 'none', '66')
+   map1 ('78', 'INSERTQ', True, 'imm8_imm8', 'F2')
+   map1 ('79', 'INSERTQ', True, 'none', 'F2')
+   map1 ('01', 'CLZERO', True, 'none', 'any')
+   map1 ('01', 'MONITORX', True, 'none', 'NP')
+   map1 ('01', 'MWAITX', True, 'none', 'NP')
+   map1 ('01', 'MCOMMIT', True, 'none', 'F3')
+   map1 ('01', 'RDPRU', True, 'none', 'any')
+   map1 ('01', 'PSMASH', True, 'none', 'F3')
+   map1 ('01', 'PVALIDATE', True, 'none', 'F2')
+   map1 ('01', 'RMPADJUST', True, 'none', 'F3')
+   map1 ('01', 'RMPUPDATE', True, 'none', 'F2')
+   map1 ('01', 'INVLPGB', True, 'none', 'NP')
+   map1 ('01', 'TLBSYNC', True, 'none', 'NP')
+   map1 ('01', 'RDPKRU', True, 'none', 'NP')
+   map1 ('01', 'WRPKRU', True, 'none', 'NP')
+   map1 ('01', 'ENCLV', True, 'none', 'NP')
+   map1 ('01', 'PCONFIG', True, 'none', 'NP')
+   map1 ('01', 'RSTORSSP', True, 'none', 'F3')
+   map1 ('01', 'SAVEPREVSSP', True, 'none', 'F3')
+   map1 ('01', 'SETSSBSY', True, 'none', 'F3')
+   map1 ('01', 'XRESLDTRK', True, 'none', 'F2')
+   map1 ('01', 'XSUSLDTRK', True, 'none', 'F2')
+   map1 ('01', 'SERIALIZE', True, 'none', 'NP')
+   map1 ('01', 'SEAMCALL', True, 'none', '66')
+   map1 ('01', 'SEAMOPS', True, 'none', '66')
+   map1 ('01', 'SEAMRET', True, 'none', '66')
+   map1 ('01', 'TDCALL', True, 'none', '66')
+   map1 ('01', 'CLUI', True, 'none', 'F3')
+   map1 ('01', 'STUI', True, 'none', 'F3')
+   map1 ('01', 'TESTUI', True, 'none', 'F3')
+   map1 ('01', 'UIRET', True, 'none', 'F3')
+   map1 ('01', 'RDMSRLIST', True, 'none', 'F2')
+   map1 ('01', 'WRMSRLIST', True, 'none', 'F3')
+   map1 ('01', 'WRMSRNS', True, 'none', 'NP')
+   map1 ('01', 'ERETS', True, 'none', 'F2')
+   map1 ('01', 'ERETU', True, 'none', 'F3')
+   map1 ('01', 'PBNDKB', True, 'none', 'NP')

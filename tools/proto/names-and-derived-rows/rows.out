@@ -1,0 +1,8 @@
+patterns 11243 rows (model) 3053
+  evex           rows   979  patterns  4782
+  evex map4      rows   169  patterns  2318
+  legacy         rows  1234  patterns  2229
+  vex            rows   586  patterns  1718
+  xop            rows    85  patterns   196
+condition-folded rows 23
+distinct id names in rows 1985

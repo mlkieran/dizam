@@ -1,0 +1,49 @@
+# vendor.dzo - run-time feature flags and how XED's CPU-model switches map
+# onto them.  Read by tools/dz_rows.py (class Features).
+#
+#   flag   NAME README_FLAG DEFAULT
+#          A filter variable f.NAME with values 0 / 1.  README_FLAG is the
+#          DZ_F_* flag of README.md section 4 that changes it; DEFAULT is the
+#          value when that flag is not given (a DZ_F_NO_* flag clears a
+#          variable whose default is 1).
+#   switch XED_FIELD flag NAME
+#          A pattern that states XED_FIELD=v matches only when f.NAME is v.
+#   switch XED_FIELD pin VALUE
+#          XED_FIELD has no run-time flag: it is fixed to VALUE and patterns
+#          that state another value are dropped (listed in coverage.tsv).
+#   gate   KIND VALUE NAME
+#          Patterns of that kind match only when f.NAME is 1.  KIND is
+#          "extension" (XED EXTENSION equals VALUE), "isa-prefix" (ISA_SET
+#          starts with VALUE), "attribute" (XED attribute) or "rex2"
+#          (the pattern's REX2 policy, e.g. "required").
+
+flag amd    DZ_F_AMD       0
+flag mpx    DZ_F_MPX       0
+flag cet    DZ_F_NO_CET    1
+flag hints  DZ_F_NO_HINTS  1
+flag abm    DZ_F_NO_ABM    1
+flag apx    DZ_F_NO_APX    1
+flag undoc  DZ_F_DOC_ONLY  1
+
+# UD0 (0F FF) without a ModRM byte is the AMD reading.
+switch MODE_SHORT_UD0 flag amd
+switch MPXMODE        flag mpx
+switch CET            flag cet
+# Instructions that overlay the hint-NOP space 0F 18 .. 0F 1F.
+switch CLDEMOTE       flag hints
+switch PREFETCHIT     flag hints
+switch PREFETCHRST    flag hints
+switch IBHF           flag hints
+switch LZCNT          flag abm
+switch TZCNT          flag abm
+
+# No run-time flag exists for these; dizam models a current processor.
+switch P4             pin 1    # F3 90 is PAUSE
+switch MODEP5         pin 0    # LOOPE / LOOPNE ignore F2 / F3
+switch WBNOINVD       pin 1    # F3 0F 09 is WBNOINVD
+
+gate extension  APXEVEX       apx
+gate extension  APXLEGACY     apx
+gate isa-prefix APX           apx
+gate rex2       required      apx
+gate attribute  UNDOCUMENTED  undoc

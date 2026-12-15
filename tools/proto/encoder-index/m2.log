@@ -1,0 +1,158 @@
+== reference oracle (keys.py)
+full-detail keys 196049, dropped as unrealisable 23099, distinct (mnemonic,S,P) 172862, (S,P) collisions with different best row 0
+== 1. rows per mnemonic (cc family = one index key; 1895 keys, 3053 rows)
+histogram rows:mnemonics  1:1230 2:542 3:35 4:52 5:4 6:2 7:2 8:9 10:3 12:6 14:1 17:7 24:1 49:1
+mean 1.611  median 1  1 row: 1230 (64.9%)  <=2: 1772  <=4: 1859
+worst 20: NOP 49, SHL 24, ADD 17, OR 17, ADC 17, SBB 17, AND 17, SUB 17, XOR 17, MOV 14, ROL 12, ROR 12, RCL 12, RCR 12, SHR 12, SAR 12, CMP 10, IMUL 10, PUSH 10, TEST 8
+== 2. rows per (mnemonic, signature); signature = 4 class codes + mode + vsib class
+(mnemonic, signature) pairs: 20246
+rows ACCEPTING the signature, rows:pairs  1:16360 2:3565 3:100 4:163 5:34 6:2 8:8 9:7 24:3 26:3 27:1   mean 1.231
+rows actually SELECTED for some predicate value, rows:pairs  1:16899 2:3197 3:42 4:83 5:23 6:2   mean 1.179
+worst (accepting, selected, mnemonic, signature):
+    6  6 PUSH     sreg /16
+    6  6 PUSH     sreg /32
+    5  5 ADC      r16,imm /64
+    5  5 ADC      r32,imm /64
+    5  5 ADC      r64,imm /64
+    5  5 ADD      r16,imm /64
+    5  5 ADD      r32,imm /64
+    5  5 ADD      r64,imm /64
+    5  5 AND      r16,imm /64
+    5  5 AND      r32,imm /64
+    5  5 AND      r64,imm /64
+    5  5 OR       r16,imm /64
+what selects inside a multi-row pair (minimal predicate set : pairs):
+    1695  E(evex-only feature)
+    1187  E(evex-only feature) + X(reg16-31)
+     140  imm==1
+      94  fits8
+      56  E(evex-only feature) + imm==1
+      35  acc + fits8
+      34  acc
+      27  E(evex-only feature) + fits8
+      21  E(evex-only feature) + acc + fits8
+      20  A(abs mem/moffs) + acc
+      18  st0
+       7  E(evex-only feature) + acc
+       6  seg#
+       6  rel8
+       1  imm>s32 + imm>u32
+predicate sets: 15 distinct
+encoding spaces mixed inside multi-row pairs: evex|vex 2568, evex4|legacy 425, legacy 250, evex4 104
+== 3. signature alphabet
+distinct signatures: 1071 with mode, 447 without mode
+distinct class codes per operand position: 29 30 21 9  union 32
+dense mixed-radix signature: 164430 x 3 modes x 4 vsib = 20.9 bits; fixed fields 4 x 6 + 2 + 2 = 28 bits (used)
+== rows no operand list selects (alias / longer duplicate / ENCDELETE): 129
+   by mnemonic: NOP 37, SHL 9, ENCDELETE 6, LOOPE 3, LOOPNE 3, PREFETCH_RESERVED 3, CTESTcc 2, FSTP 2, FXCH 2, TEST 2, VMOVSD 2, VMOVSS 2, ADC 1, ADD 1, AND 1, BSF 1, BSR 1, BSRMOVH 1, BSRMOVL 1, CMP 1, CMPSB 1, CMPSD 1, CMPSQ 1, CMPSW 1, FCOMP 1
+== B. group shapes (predicate -> row offset inside a form group)
+distinct shapes: 42 (shape 0 = single row, used by 16899 of 20246 groups)
+predicate bits per shape  bits:shapes  0:1 1:21 2:16 3:4
+rows per shape  rows:shapes  1:1 2:29 3:3 4:5 5:3 6:1
+   shape  0  groups 16899  rows 1  preds []  e.g. AAA  /16
+   shape  1  groups  1292  rows 2  preds [E(evex-only feature)]  e.g. LZCNT r16,m16 /64
+   shape  2  groups  1012  rows 2  preds [E(evex-only feature) X(reg16-31)]  e.g. AADD m32,r32 /64
+   shape  3  groups   228  rows 2  preds [E(evex-only feature)]  e.g. DEC m16 /64
+   shape  4  groups   148  rows 2  preds [E(evex-only feature) X(reg16-31)]  e.g. CRC32 r32,m8 /64
+   shape  5  groups    87  rows 2  preds [imm==1]  e.g. RCL m8,imm /16
+   shape  6  groups    63  rows 2  preds [E(evex-only feature)]  e.g. ADC m8,imm /64
+   shape  7  groups    50  rows 2  preds [fits8]  e.g. ADC r16,r16,imm /64
+   shape  8  groups    50  rows 2  preds [imm==1]  e.g. RCL r32,r32,imm /64
+   shape  9  groups    48  rows 4  preds [E(evex-only feature) imm==1]  e.g. RCL m8,imm /64
+   shape 10  groups    48  rows 2  preds [E(evex-only feature)]  e.g. RCL m8,r8 /64
+   shape 11  groups    36  rows 2  preds [E(evex-only feature)]  e.g. ADC r8,m8 /64
+   shape 12  groups    35  rows 2  preds [fits8]  e.g. ADC m16,imm /16
+   shape 13  groups    29  rows 2  preds [acc]  e.g. ADC r8,imm /16
+   shape 14  groups    21  rows 4  preds [E(evex-only feature) fits8]  e.g. ADC m16,imm /64
+   shape 15  groups    21  rows 2  preds [E(evex-only feature) X(reg16-31)]  e.g. KMOVB k,m8 /64
+   shape 16  groups    18  rows 3  preds [acc fits8]  e.g. ADC r32,imm /16
+   shape 17  groups    17  rows 3  preds [acc fits8]  e.g. ADC r16,imm /16
+   shape 18  groups    15  rows 2  preds [st0]  e.g. FDIV st,st /16
+   shape 19  groups    14  rows 5  preds [E(evex-only feature) acc fits8]  e.g. ADC r32,imm /64
+   shape 20  groups    14  rows 2  preds [E(evex-only feature)]  e.g. IMUL m8 /64
+   shape 21  groups    10  rows 2  preds [E(evex-only feature)]  e.g. DEC m8 /64
+   shape 22  groups    10  rows 2  preds [A(abs mem/moffs) acc]  e.g. MOV r8,m8 /16
+   shape 23  groups     7  rows 3  preds [E(evex-only feature) acc]  e.g. ADC r8,imm /64
+   shape 24  groups     7  rows 5  preds [E(evex-only feature) acc fits8]  e.g. ADC r16,imm /64
+   shape 25  groups     7  rows 2  preds [A(abs mem/moffs) acc]  e.g. MOV m16,r16 /16
+shapes by (predicate names, rows): 17 distinct name sets
+    8 positional shapes  rows 2  [E(evex-only feature)]
+    5 positional shapes  rows 2  [imm==1]
+    4 positional shapes  rows 2  [E(evex-only feature) + X(reg16-31)]
+    4 positional shapes  rows 2  [fits8]
+    3 positional shapes  rows 4  [E(evex-only feature) + imm==1]
+    3 positional shapes  rows 2  [A(abs mem/moffs) + acc]
+    2 positional shapes  rows 4  [E(evex-only feature) + fits8]
+    2 positional shapes  rows 3  [acc + fits8]
+    2 positional shapes  rows 2  [st0]
+    2 positional shapes  rows 5  [E(evex-only feature) + acc + fits8]
+    1 positional shapes  rows 1  []
+    1 positional shapes  rows 2  [acc]
+    1 positional shapes  rows 3  [E(evex-only feature) + acc]
+    1 positional shapes  rows 2  [rel8]
+    1 positional shapes  rows 5  [seg# + seg# + seg#]
+    1 positional shapes  rows 6  [seg# + seg# + seg#]
+    1 positional shapes  rows 2  [imm>s32 + imm>u32]
+group base offsets used: max 15
+distinct (base offset, shape) group descriptors: 86
+== A/B. built tables
+baseline at 3053 rows (+8 error rows): cand 12244 + mn_blk 252 + mn_off 1986 = 14482
+-- variant V3 two-level, 16 shared multipliers (sized only, lookup not re-verified): total 6435 bytes (index only, without mn_blk/mn_off: 4199)
+       2236  mn_blk+mn_off (first row, as baseline)
+       1986  mn_cls u8 x 1986
+        702  class rec x 117 (mask28|b4 u32, base|mul index u16)
+        964  t1 u8 x 964 (group descriptor index)
+        172  group descriptors u16 x 86 (base4|shape6)
+        252  shape rec x 42 (mask|b u32, base|mul index u16)
+         59  t2 u8 x 59 (row offset)
+         64  shared multipliers u32 x 16
+-- variant V3 two-level, 64 shared multipliers (sized only, lookup not re-verified): total 6532 bytes (index only, without mn_blk/mn_off: 4296)
+       2236  mn_blk+mn_off (first row, as baseline)
+       1986  mn_cls u8 x 1986
+        702  class rec x 117 (mask28|b4 u32, base|mul index u16)
+        873  t1 u8 x 873 (group descriptor index)
+        172  group descriptors u16 x 86 (base4|shape6)
+        252  shape rec x 42 (mask|b u32, base|mul index u16)
+         55  t2 u8 x 55 (row offset)
+        256  shared multipliers u32 x 64
+-- variant V2 two-level, per-record 32-bit multipliers: total 6781 bytes (index only, without mn_blk/mn_off: 4545)
+       2236  mn_blk+mn_off (first row, as baseline)
+       1986  mn_cls u8 x 1986
+       1170  class rec x 117 (mask28|b4 u32, mul u32, base u16)
+        774  t1 u8 x 774 (group descriptor index)
+        172  group descriptors u16 x 86 (base4|shape6)
+        378  shape rec x 42 (mask|b u32, mul u32, base u8)
+         65  t2 u8 x 65 (row offset)
+   classes 117 (class 0 = single row: 1269 index keys), level-1 keys 902, t1 holes 134; class table bits b:classes 0:2 1:38 2:35 3:20 4:10 5:6 6:5 7:1; shape table bits 0:1 1:29 2:8 3:4
+   signature bits kept per class  bits:classes  0:2 1:28 2:26 3:17 4:19 5:14 6:3 7:2 8:3 9:1 11:2
+   t1 as u16 holding the descriptor directly (one load fewer): +602 bytes
+   mn_cls via bitmap+rank (SWAR popcount): bitmap 252 + rank u16 per 32 ids 126 + class ids of non-trivial mnemonics 716 = 1094 (instead of 1986)
+-- variant V1 global perfect hash (mnemonic, signature) -> group, NOT built: 20246 pairs (8477 without mode); at 3 bytes a slot (16-bit check + 7-bit descriptor) >= 60738 bytes before any displacement table
+   per-class signature check field instead of the template check: 902 (class, masked signature) slots x 4 bytes = 3608 bytes extra
+-- row-id indirection if rows cannot be mnemonic-contiguous: 3053 rows x 12 bits = 4580 bytes
+== VERIFY
+a) every oracle (mnemonic id, S, P): 176362 lookups, mismatches 0
+b) synthesised operand lists (lowest and highest registers, imm -129/-128/127/128/1/2^31/2^32, each memory size):
+       408490  operand lists
+        27796  row cases: equal-length preferred row returned
+       408490  row cases: exact
+        62906  row cases: strictly shorter row returned
+   concrete arithmetic (S,P) differs from the abstract key: 0 []
+   rows: 3053 total; selected exactly by some list 2924; never selected but a strictly shorter row is 40; only an equal-length twin is 83; no operand list at all 6; with a mismatch 0
+   equal-length-only rows by mnemonic: NOP 19, PREFETCH_RESERVED 3, LOOPNE 3, LOOPE 3, SHL 3, FSTP 2, FXCH 2, CTESTcc 2, XCHG 1, MONITORX 1, FCOMP 1, PREFETCHW 1
+   untested rows by mnemonic: ENCDELETE:NOP 6
+c) random operand lists: 20000 invalid combinations, returned a form after the template check: 0   (raw index output: {'index row of this mnemonic': 19982, 'index row of another mnemonic': 18})
+c) valid list with one operand replaced: 20000 invalid combinations, returned a form after the template check: 0   (raw index output: {'index row of this mnemonic': 19993, 'index row of another mnemonic': 7})
+c) valid list of another mnemonic: 20000 invalid combinations, returned a form after the template check: 0   (raw index output: {'index row of this mnemonic': 19982, 'index row of another mnemonic': 18})
+== C. row numbering
+mnemonic-major order: 3053 rows, segment changes along the order 1010; mnemonics spanning >1 segment 398; (mnemonic, segment) runs 2297
+   compile-time dropping with interleaved segments: dropped-row bitmap 384 + rank u16 per 32 rows 192 = 576 bytes, reduced builds only
+   DZ_NO_VEX              keys whose best row is compiled out: 7909 have another compiled-in row (index answer would have to change), 5426 have none
+   DZ_NO_EVEX             keys whose best row is compiled out: 0 have another compiled-in row (index answer would have to change), 129937 have none
+   DZ_NO_AMD              keys whose best row is compiled out: 133 have another compiled-in row (index answer would have to change), 3574 have none
+   DZ_NO_VEX+DZ_NO_EVEX   keys whose best row is compiled out: 0 have another compiled-in row (index answer would have to change), 143272 have none
+/digit rows: 637 rows in 78 opcode cells (110 cell x prefix blocks); blocks holding more than one mnemonic: 85
+   aligned-8 padding rows (lower bound): 215 per cell, 415 per (cell, prefix) block
+   decoder-side fix: REG8 leaf loads an 8-entry row list: 78..110 blocks x 8 x 12 bits = 936..1320 bytes, one extra load on /digit opcodes, no padding rows
+   encoder-side fix: row-id list per mnemonic position: 3053 x 12 bits = 4580 bytes
+== emitted re/out\dz_encidx_tab.h: sizeof(struct dz__eix) should be 6781 (+ padding); 408490 test vectors

@@ -1,0 +1,48 @@
+names (ids incl INVALID): 1986  chars: 15457  alphabet: 34
+
+[A] plain NUL-terminated + u16 offsets: blob 17443 + off 3972 = 21415
+[B] plan front coding, cp/8: hdr 1986 (+6 ext) + suffix chars 6291 + cp 498 = 8781 ; worst walk 7 steps
+[C] 5-bit fixed is impossible: alphabet has 34 symbols (01234568abcdefghijklmnopqrstuvwxyz)
+[C6] plan front coding + 6-bit chars  : 53682 bits = 6711 B + cp 498 = 7209
+[C5] plan front coding + 5-bit+escape : 6348 codes, direct digits 21648: 5960 B + cp 498 = 6458
+[CH] plan front coding + Huffman chars: 5609 B + cp 498 = 6107 (+ decode table; max code len 11; needs per-code table decode)
+
+[D1] tail merging (NUL strings, suffix sharing): blob 15045 + u16 off 3972 = 19017  (1653 of 1974 unique strings stored)
+[D2] substring-of-superstring (greedy), (offset 14 bits + length 5 bits) per name: blob 11578 + index 4717 = 16295
+     same with u16 offset + u8 length: 17536
+
+[E4] head-relative front coding, block 4, raw chars: hdr 1986 + base 994 + chars 8657 = 11637 ; max non-head suffix 16
+      with u8 per-name delta instead of length prefix-sum: +1986 = 13623
+[E8] head-relative front coding, block 8, raw chars: hdr 1986 + base 498 + chars 9034 = 11518 ; max non-head suffix 16
+      with u8 per-name delta instead of length prefix-sum: +1986 = 13504
+[E16] head-relative front coding, block 16, raw chars: hdr 1986 + base 250 + chars 10064 = 12300 ; max non-head suffix 16
+      with u8 per-name delta instead of length prefix-sum: +1986 = 14286
+
+[E4/w6/L2] hdr 1986 + base 994 + codes 6861 (5146 B) + tok 128 = 8254 ; max codes non-head 14, head 15
+[E4/w6/L3] hdr 1986 + base 994 + codes 6663 (4998 B) + tok 256 = 8234 ; max codes non-head 14, head 16
+[E4/w6/L4] hdr 1986 + base 994 + codes 6619 (4965 B) + tok 256 = 8201 ; max codes non-head 14, head 16
+[E4/w7/L2] hdr 1986 + base 994 + codes 5878 (5144 B) + tok 256 = 8380 ; max codes non-head 14, head 14
+[E4/w7/L3] hdr 1986 + base 994 + codes 5600 (4900 B) + tok 512 = 8392 ; max codes non-head 14, head 14
+[E4/w7/L4] hdr 1986 + base 994 + codes 5491 (4805 B) + tok 512 = 8297 ; max codes non-head 14, head 14
+[E4/w8/L2] hdr 1986 + base 994 + codes 5246 (5246 B) + tok 512 = 8738 ; max codes non-head 10, head 10
+[E4/w8/L3] hdr 1986 + base 994 + codes 4791 (4791 B) + tok 1024 = 8795 ; max codes non-head 8, head 9
+[E4/w8/L4] hdr 1986 + base 994 + codes 4582 (4582 B) + tok 1024 = 8586 ; max codes non-head 8, head 9
+[E8/w6/L2] hdr 1986 + base 498 + codes 7215 (5412 B) + tok 128 = 8024 ; max codes non-head 14, head 15
+[E8/w6/L3] hdr 1986 + base 498 + codes 7105 (5329 B) + tok 256 = 8069 ; max codes non-head 14, head 15
+[E8/w6/L4] hdr 1986 + base 498 + codes 7033 (5275 B) + tok 256 = 8015 ; max codes non-head 14, head 15
+[E8/w7/L2] hdr 1986 + base 498 + codes 6089 (5328 B) + tok 256 = 8068 ; max codes non-head 13, head 14
+[E8/w7/L3] hdr 1986 + base 498 + codes 5835 (5106 B) + tok 512 = 8102 ; max codes non-head 14, head 15
+[E8/w7/L4] hdr 1986 + base 498 + codes 5743 (5026 B) + tok 512 = 8022 ; max codes non-head 14, head 15
+[E8/w8/L2] hdr 1986 + base 498 + codes 5443 (5443 B) + tok 512 = 8439 ; max codes non-head 10, head 10
+[E8/w8/L3] hdr 1986 + base 498 + codes 4960 (4960 B) + tok 1024 = 8468 ; max codes non-head 8, head 9
+[E8/w8/L4] hdr 1986 + base 498 + codes 4727 (4727 B) + tok 1024 = 8235 ; max codes non-head 8, head 10
+[E16/w6/L2] hdr 1986 + base 250 + codes 7954 (5966 B) + tok 128 = 8330 ; max codes non-head 14, head 13
+[E16/w6/L3] hdr 1986 + base 250 + codes 7815 (5862 B) + tok 256 = 8354 ; max codes non-head 14, head 13
+[E16/w6/L4] hdr 1986 + base 250 + codes 7702 (5777 B) + tok 256 = 8269 ; max codes non-head 14, head 13
+[E16/w7/L2] hdr 1986 + base 250 + codes 6726 (5886 B) + tok 256 = 8378 ; max codes non-head 14, head 11
+[E16/w7/L3] hdr 1986 + base 250 + codes 6385 (5587 B) + tok 512 = 8335 ; max codes non-head 14, head 10
+[E16/w7/L4] hdr 1986 + base 250 + codes 6277 (5493 B) + tok 512 = 8241 ; max codes non-head 14, head 11
+[E16/w8/L2] hdr 1986 + base 250 + codes 6006 (6006 B) + tok 512 = 8754 ; max codes non-head 10, head 9
+[E16/w8/L3] hdr 1986 + base 250 + codes 5361 (5361 B) + tok 1024 = 8621 ; max codes non-head 9, head 9
+[E16/w8/L4] hdr 1986 + base 250 + codes 5119 (5119 B) + tok 1024 = 8379 ; max codes non-head 8, head 7
+best: [(8015, 8, 6, 4), (8022, 8, 7, 4), (8024, 8, 6, 2), (8068, 8, 7, 2), (8069, 8, 6, 3)]

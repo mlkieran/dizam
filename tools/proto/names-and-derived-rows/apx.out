@@ -1,0 +1,134 @@
+map-4 rows (model): 169 from 2318 patterns
+  A same opcode, legacy map 0                      rows  109  patterns  1124
+  A2 same opcode, legacy map 0, but legacy row is tagged UNDOCUMENTED and map-4 is not rows    6  patterns    72
+  B same opcode byte, legacy map 1/2               rows   16  patterns   129
+  C opcode byte changed                            rows   17  patterns   151
+  C2 same opcode but mandatory prefix differs      rows    2  patterns     6
+  E no legacy mnemonic (new instruction)           rows   19  patterns   836
+-- A2
+    SHL D1 /6 imm=none pp=['66', 'NP']   <- legacy map 0 D1 pp=any         (16 patterns)
+    SHL D2 /6 imm=none pp=['NP']   <- legacy map 0 D2 pp=any               (8 patterns)
+    SHL C0 /6 imm=imm8 pp=['NP']   <- legacy map 0 C0 pp=any               (8 patterns)
+    SHL D0 /6 imm=none pp=['NP']   <- legacy map 0 D0 pp=any               (8 patterns)
+    SHL D3 /6 imm=none pp=['66', 'NP']   <- legacy map 0 D3 pp=any         (16 patterns)
+    SHL C1 /6 imm=imm8 pp=['66', 'NP']   <- legacy map 0 C1 pp=any         (16 patterns)
+-- B
+    CMOVcc 40 /None imm=none pp=['66', 'NP']   <- legacy map 1 40 pp=any   (64 patterns)
+    ENQCMD F8 /None imm=none pp=['F2']   <- legacy map 2 F8 pp=F2          (1 patterns)
+    ENQCMDS F8 /None imm=none pp=['F3']   <- legacy map 2 F8 pp=F3         (1 patterns)
+    IMUL AF /None imm=none pp=['66', 'NP']   <- legacy map 1 AF pp=any     (16 patterns)
+    MOVDIR64B F8 /None imm=none pp=['66']   <- legacy map 2 F8 pp=66       (1 patterns)
+    MOVDIRI F9 /None imm=none pp=['NP']   <- legacy map 2 F9 pp=NP         (1 patterns)
+    MOVRS 8B /None imm=none pp=['66', 'NP']   <- legacy map 2 8B pp=noF2F3 (2 patterns)
+    MOVRS 8A /None imm=none pp=['NP']   <- legacy map 2 8A pp=noF2F3       (1 patterns)
+    SHLD A5 /None imm=none pp=['66', 'NP']   <- legacy map 1 A5 pp=any     (16 patterns)
+    SHRD AD /None imm=none pp=['66', 'NP']   <- legacy map 1 AD pp=any     (16 patterns)
+    AADD FC /None imm=none pp=['NP']   <- legacy map 2 FC pp=NP            (2 patterns)
+    AAND FC /None imm=none pp=['66']   <- legacy map 2 FC pp=66            (2 patterns)
+    AOR FC /None imm=none pp=['F2']   <- legacy map 2 FC pp=F2             (2 patterns)
+    AXOR FC /None imm=none pp=['F3']   <- legacy map 2 FC pp=F3            (2 patterns)
+    URDMSR F8 /None imm=none pp=['F2']   <- legacy map 2 F8 pp=F2          (1 patterns)
+    UWRMSR F8 /None imm=none pp=['F3']   <- legacy map 2 F8 pp=F3          (1 patterns)
+-- C
+    ADCX 66 /None imm=none pp=['66']   <- legacy map 2 F6 pp=66            (8 patterns)
+    ADOX 66 /None imm=none pp=['F3']   <- legacy map 2 F6 pp=F3            (8 patterns)
+    INVEPT F0 /None imm=none pp=['F3']   <- legacy map 2 80 pp=66          (1 patterns)
+    INVPCID F2 /None imm=none pp=['F3']   <- legacy map 2 82 pp=66         (1 patterns)
+    INVVPID F1 /None imm=none pp=['F3']   <- legacy map 2 81 pp=66         (1 patterns)
+    LZCNT F5 /None imm=none pp=['66', 'NP']   <- legacy map 1 BD pp=F3     (8 patterns)
+    MOVBE 60 /None imm=none pp=['66', 'NP']   <- legacy map 2 F0 pp=noF2F3 (4 patterns)
+    MOVBE 61 /None imm=none pp=['66', 'NP']   <- legacy map 2 F1 pp=noF2F3 (4 patterns)
+    POPCNT 88 /None imm=none pp=['66', 'NP']   <- legacy map 1 B8 pp=F3    (8 patterns)
+    SETcc 40 /None imm=none pp=['F2']   <- legacy map 1 90 pp=any          (64 patterns)
+    SHLD 24 /None imm=imm8 pp=['66', 'NP']   <- legacy map 1 A4 pp=any     (16 patterns)
+    SHRD 2C /None imm=imm8 pp=['66', 'NP']   <- legacy map 1 AC pp=any     (16 patterns)
+    TZCNT F4 /None imm=none pp=['66', 'NP']   <- legacy map 1 BC pp=F3     (8 patterns)
+    WRSSD 66 /None imm=none pp=['NP']   <- legacy map 2 F6 pp=NP           (1 patterns)
+    WRSSQ 66 /None imm=none pp=['NP']   <- legacy map 2 F6 pp=NP           (1 patterns)
+    WRUSSD 65 /None imm=none pp=['66']   <- legacy map 2 F5 pp=66          (1 patterns)
+    WRUSSQ 65 /None imm=none pp=['66']   <- legacy map 2 F5 pp=66          (1 patterns)
+-- C2
+    CRC32 F0 /None imm=none pp=['NP']   <- legacy map 2 F0 pp=F2           (2 patterns)
+    CRC32 F1 /None imm=none pp=['66', 'NP']   <- legacy map 2 F1 pp=F2     (4 patterns)
+-- D
+-- E
+    CCMPcc 38 /None imm=none pp=['NP']                                     (32 patterns)
+    CCMPcc 83 /7 imm=imm8 pp=['66', 'NP']                                  (64 patterns)
+    CCMPcc 39 /None imm=none pp=['66', 'NP']                               (64 patterns)
+    CCMPcc 3A /None imm=none pp=['NP']                                     (32 patterns)
+    CCMPcc 3B /None imm=none pp=['66', 'NP']                               (64 patterns)
+    CCMPcc 80 /7 imm=imm8 pp=['NP']                                        (32 patterns)
+    CCMPcc 81 /7 imm=simmz pp=['66', 'NP']                                 (64 patterns)
+    CFCMOVcc 40 /None imm=none pp=['66', 'NP']                             (64 patterns)
+    CTESTcc 84 /None imm=none pp=['NP']                                    (32 patterns)
+    CTESTcc 85 /None imm=none pp=['66', 'NP']                              (64 patterns)
+    CTESTcc F6 /0 imm=imm8 pp=['NP']                                       (32 patterns)
+    CTESTcc F6 /1 imm=imm8 pp=['NP']                                       (32 patterns)
+    CTESTcc F7 /0 imm=simmz pp=['66', 'NP']                                (64 patterns)
+    CTESTcc F7 /1 imm=simmz pp=['66', 'NP']                                (64 patterns)
+    POP2 8F /0 imm=none pp=['NP']                                          (1 patterns)
+    POP2P 8F /0 imm=none pp=['NP']                                         (1 patterns)
+    PUSH2 FF /6 imm=none pp=['NP']                                         (1 patterns)
+    PUSH2P FF /6 imm=none pp=['NP']                                        (1 patterns)
+rows where only the XED immediate label differs (imm8 vs simm8, same byte count): 2 [('AND', '80'), ('XOR', '80')]
+
+strict operand rule on class A+B patterns (legacy operands, same mod; NDD = prepend vvvv dest, old dest read-only):
+    ('FAIL', 'plain', 0, 'regnt GPRy_R/GPR64_R') 1
+    ('ok', 'NDD', 0) 380
+    ('ok', 'NDD', 1) 230
+    ('ok', 'ZU/nd-no-operand', 0) 8
+    ('ok', 'ZU/nd-no-operand', 1) 8
+    ('ok', 'plain', 0) 364
+    ('ok', 'plain', 1) 262
+    FAIL example [regnt GPRy_R/GPR64_R]: ['MOVDIRI F9 mod=mem nd=0 nf=0']
+patterns derivable by the fixed rule: 1252 of 2318 map-4 patterns
+
+(nd,nf) combination sets per class-A/B row:
+    ((0, 0), (0, 1), (1, 0), (1, 1)) 76
+    ((0, 0), (1, 0)) 28
+    ((0, 0),) 12
+    ((0, 0), (0, 1)) 8
+    ((1, 0),) 1
+    rows whose combination set differs between mod/pp variants: 0
+
+attribute differences, class A+B rows vs legacy partner:
+    category differs: CMOVcc 40 map4 ['APX'] legacy ['CMOV']
+    category differs: ENQCMD F8 map4 ['APX'] legacy ['ENQCMD']
+    category differs: ENQCMDS F8 map4 ['APX'] legacy ['ENQCMD']
+    category differs: MOVRS 8B map4 ['APX'] legacy ['LEGACY']
+    category differs: MOVRS 8A map4 ['APX'] legacy ['LEGACY']
+    category differs: AADD FC map4 ['APX'] legacy ['LEGACY']
+    category differs: AAND FC map4 ['APX'] legacy ['LEGACY']
+    category differs: AOR FC map4 ['APX'] legacy ['LEGACY']
+    category differs: AXOR FC map4 ['APX'] legacy ['LEGACY']
+    category differs: URDMSR F8 map4 ['APX'] legacy ['USER_MSR']
+    category differs: UWRMSR F8 map4 ['APX'] legacy ['USER_MSR']
+    attribute APX_NDD (map4 only) 103
+    attribute APX_NF (map4 only) 84
+    attribute DISP8_NO_SCALE (map4 only) 121
+    attribute HLE_ACQ_ABLE (legacy only) 43
+    attribute HLE_REL_ABLE (legacy only) 43
+    attribute LOCKABLE (legacy only) 43
+    attribute LOCKED (legacy only) 43
+    category 11
+    extension 115
+    flags (NF=0 patterns) 11
+    legacy isa_set -> map-4 isa_set (without _N3):
+       CMOV         -> ['APX_F']
+       ENQCMD       -> ['APX_F_ENQCMD']
+       I186         -> ['APX_F']
+       I386         -> ['APX_F']
+       I86          -> ['APX_F']
+       MOVDIR64B    -> ['APX_F_MOVDIR64B']
+       MOVDIRI      -> ['APX_F_MOVDIRI']
+       MOVRS        -> ['APX_F_MOVRS']
+       RAO_INT      -> ['APX_F_RAO_INT']
+       USER_MSR     -> ['APX_F_USER_MSR']
+
+attr-record model (isa, category, flags, attributes, cpl, lock, rex2, mode):
+    legacy rows: 492 distinct records; with APX capability folded in: 501 (+9)
+    map-4 class A+B rows use 44 distinct records, of which 38 are not used by any other map-4 row
+
+rows shareable: A 109 + B 16 = 125  -> 1500 bytes of dsc/aux/enc at 12 B/row
+attr delta: -38 records freed, +9 added = -232 bytes at 8 B
+rows that stay stored in map 4: 44 (528 bytes)

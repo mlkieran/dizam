@@ -1,0 +1,187 @@
+
+==== (1) root[] ====
+root rows 20 [('legacy', 0), ('legacy', 1), ('legacy', 2), ('legacy', 3), ('legacy', 15), ('vex', 1), ('vex', 2), ('vex', 3), ('vex', 5), ('vex', 7), ('evex', 1), ('evex', 2), ('evex', 3), ('evex', 4), ('evex', 5), ('evex', 6), ('evex', 7), ('xop', 8), ('xop', 9), ('xop', 10)]
+populated cells per row [244, 237, 73, 28, 24, 126, 149, 69, 1, 2, 109, 186, 64, 86, 51, 50, 2, 26, 34, 2] total 1563 of 5120
+baseline: 20 rows x 256 x 2 = 10240 bytes (plan: 21 rows = 10,752)
+block  4:  465 distinct blocks of 1280, index u16 ->  2560 +  3720 =  6280 bytes
+block  8:  288 distinct blocks of 640, index u16 ->  1280 +  4608 =  5888 bytes
+block 16:  177 distinct blocks of 320, index u8 ->   320 +  5664 =  5984 bytes
+block 32:  107 distinct blocks of 160, index u8 ->   160 +  6848 =  7008 bytes
+block 64:   60 distinct blocks of 80, index u8 ->    80 +  7680 =  7760 bytes
+rank/presence: 16-cell chunks u32 (bitmap16|base16): 1280 + 1563*2 = 4406 bytes
+runs per row [189, 193, 91, 39, 44, 140, 176, 87, 3, 5, 123, 213, 84, 97, 63, 63, 5, 37, 46, 5] total 1703 max 213
+rank/run-start: u32 chunks: 1280 + 1703*2 = 4686 bytes
+rank/run-start: 24-bit chunks (bitmap16|rowrel base8) + u16 row base: 961 + 40 + 1703*2 = 4407 bytes
+rank/run-start: 8-cell chunks u16 (bitmap8|rowrel base8) + u16 row base: 4726 bytes
+rank/run-start: 32-cell chunks u32 bitmap + u8 prefix + u16 row base (2 loads): 4246 bytes
+comb first-fit: 2674 slots (fill 58.5%); u16 value + u8 owner + u16 disp/row = 8062 bytes; with a 32-byte presence bitmap per row instead of owner bytes = 6028 bytes
+perfect hash, one multiply, 2^11 slots: 0 of 3000 random odd multipliers collision-free; table would be 8192 bytes (u16 value + u16 key check)
+perfect hash, one multiply, 2^12 slots: 0 of 3000 random odd multipliers collision-free; table would be 16384 bytes (u16 value + u16 key check)
+perfect hash, one multiply, 2^13 slots: 846 of 3000 random odd multipliers collision-free; table would be 32768 bytes (u16 value + u16 key check)
+perfect hash, one multiply, 2^14 slots: 1913 of 3000 random odd multipliers collision-free; table would be 65536 bytes (u16 value + u16 key check)
+perfect hash, one multiply, 2^16 slots: 2742 of 3000 random odd multipliers collision-free; table would be 262144 bytes (u16 value + u16 key check)
+
+==== (2)(3) aux / dsc ====
+rows N = 3101
+distinct mnemonics 1895 (+15 per cc family for ids: 1985 )
+distinct descriptors (dsc minus mnemonic) 117
+distinct templates 532
+distinct attr records: minimal 1221  with every XED attribute + exception class 1324
+distinct flag records 128  distinct implicit sets 193
+distinct (tpl, attr) pairs: minimal attr 1582  full attr 1654
+distinct (dsc, tpl) 736
+distinct (dsc, tpl, attr) classes: minimal 1592  full attr 1665
+distinct (mnem, dsc) 2546  distinct full rows (mnem,dsc,tpl,attr) 3062
+   dsc field ccfold       distinct 2
+   dsc field osz policy   distinct 13
+   dsc field evex kind    distinct 6
+   dsc field disp8 tuple  distinct 35
+   dsc field imm          distinct 16
+   dsc field vsib         distinct 2
+   dsc field mod ignored  distinct 2
+   dsc field rm ignored   distinct 2
+   dsc field is4          distinct 2
+   dsc field has modrm    distinct 2
+   attr field isa             distinct 241
+   attr field category        distinct 113
+   attr field cpl             distinct 2
+   attr field modes           distinct 3
+   attr field flags           distinct 128
+   attr field pfx acceptance  distinct 28
+   attr field misc nts        distinct 6
+   attr field rex2            distinct 12
+   attr field easz            distinct 9
+   attr field evex caps       distinct 229
+   attr field implicit        distinct 193
+   attr field kept attributes distinct 33
+bits: mnem 11, dsc idx 7, tpl idx 10, attr idx 11, pair idx 11, class idx 11
+
+==== (4) operand templates ====
+template length histogram [(0, 1), (1, 74), (2, 243), (3, 127), (4, 65), (5, 22)]
+total slots over distinct templates 1311  avg 2.46
+distinct slots 295  distinct sources 34  distinct access 6  distinct (regtype, memtype) 122  distinct reg types 48  distinct mem types 41
+sources: ['ABS', 'F:AL', 'F:AX', 'F:ArAX', 'F:BSR0', 'F:CL', 'F:CS', 'F:DS', 'F:DX', 'F:EAX', 'F:ECX', 'F:EDX', 'F:ES', 'F:FS', 'F:GS', 'F:OeAX', 'F:OrAX', 'F:RAX', 'F:RCX', 'F:RDX', 'F:SS', 'F:ST0', 'FAR', 'I0', 'I1', 'IS4', 'K', 'M', 'MOFFS', 'O', 'ONE', 'R', 'REL', 'V']
+plan format (u16 count header + u16 slots), no overlap: 1843 entries = 3686 bytes
+plan format, overlap-merged: 1843 entries = 3686 bytes
+no header (count lives in the class record): no overlap 1311, overlap-merged 1083 entries = 2166 bytes
+fixed word per template: 5 slots x 9 bits = 45 bits -> 6 bytes each -> 3192 bytes + slot table 590
+
+==== row-record layouts (N = 3101 rows + 8 error rows) ====
+plan baseline with real counts: dsc 12436 + aux 12436 + tpl 3686 + attr 9768 + flg/impl 4876
+A plan lever: dsc u32, aux u16 pair idx, pair u32                                               core  12436  detail-side  12546  sum  24982
+B one row word mnem|dscidx|pairidx (29 bits -> u32), dpool u32, pair u32                        core  12904  detail-side   6328  sum  19232
+C packed row mnem|cls (22 bits -> 24-bit entries), cls u64 {dsc bits, tpl off, attr idx}        core  22063  detail-side      0  sum  22063
+C2 bit-exact rows (22 bits), cls u64                                                            core  21289  detail-side      0  sum  21289
+D bit-exact row mnem|dscidx|pairidx (29 bits), dpool u32, pair u32                              core  11742  detail-side   6328  sum  18070
+E bit-exact row mnem|cls (22 bits), cls u32 {dscidx 7, pairidx 11}, dpool u32, pair u32         core  15389  detail-side   6328  sum  21717
+baseline core part (dsc) 12436, detail part (aux) 12436, sum 24872
+
+==== (5) lt[] shapes ====
+map-0 cells whose shape byte differs between the 16/32-bit row and the 64-bit row: 36
+   06  16/32: (False, 0, '')                           64: INVALID
+   07  16/32: (False, 0, '')                           64: INVALID
+   0E  16/32: (False, 0, '')                           64: INVALID
+   16  16/32: (False, 0, '')                           64: INVALID
+   17  16/32: (False, 0, '')                           64: INVALID
+   1E  16/32: (False, 0, '')                           64: INVALID
+   1F  16/32: (False, 0, '')                           64: INVALID
+   27  16/32: (False, 0, '')                           64: INVALID
+   2F  16/32: (False, 0, '')                           64: INVALID
+   37  16/32: (False, 0, '')                           64: INVALID
+   3F  16/32: (False, 0, '')                           64: INVALID
+   40  16/32: (False, 0, '')                           64: REX
+   41  16/32: (False, 0, '')                           64: REX
+   42  16/32: (False, 0, '')                           64: REX
+   43  16/32: (False, 0, '')                           64: REX
+   44  16/32: (False, 0, '')                           64: REX
+   45  16/32: (False, 0, '')                           64: REX
+   46  16/32: (False, 0, '')                           64: REX
+   47  16/32: (False, 0, '')                           64: REX
+   48  16/32: (False, 0, '')                           64: REX
+   49  16/32: (False, 0, '')                           64: REX
+   4A  16/32: (False, 0, '')                           64: REX
+   4B  16/32: (False, 0, '')                           64: REX
+   4C  16/32: (False, 0, '')                           64: REX
+   4D  16/32: (False, 0, '')                           64: REX
+   4E  16/32: (False, 0, '')                           64: REX
+   4F  16/32: (False, 0, '')                           64: REX
+   60  16/32: (False, 0, '')                           64: INVALID
+   61  16/32: (False, 0, '')                           64: INVALID
+   82  16/32: (True, 1, '')                            64: INVALID
+   9A  16/32: (False, 6, '')                           64: INVALID
+   A1  16/32: (False, 7, '')                           64: ('SPECIAL', ((False, 7, ''), (False, 11, '')))
+   CE  16/32: (False, 0, '')                           64: INVALID
+   D4  16/32: (False, 1, '')                           64: INVALID
+   D5  16/32: (False, 1, '')                           64: ESC
+   EA  16/32: (False, 6, '')                           64: INVALID
+   distinct 64-bit replacement values: ["('SPECIAL', ((False, 7, ''), (False, 11, '')))", 'ESC', 'INVALID', 'REX']
+map-0 cells with more than one shape (need group-3 class or a slow kind):
+   mode 32  F6  [((True, 0, ''),), ((True, 1, ''),)] ['DIV', 'IDIV', 'IMUL', 'MUL', 'NEG', 'NEG_LOCK', 'NOT', 'NOT_LOCK']
+   mode 32  F7  [((True, 0, ''),), ((True, 3, ''),)] ['DIV', 'IDIV', 'IMUL', 'MUL', 'NEG', 'NEG_LOCK', 'NOT', 'NOT_LOCK']
+   mode 64  A1  [((False, 7, ''),), ((False, 11, ''),)] ['JMPABS', 'MOV']
+   mode 64  F6  [((True, 0, ''),), ((True, 1, ''),)] ['DIV', 'IDIV', 'IMUL', 'MUL', 'NEG', 'NEG_LOCK', 'NOT', 'NOT_LOCK']
+   mode 64  F7  [((True, 0, ''),), ((True, 3, ''),)] ['DIV', 'IDIV', 'IMUL', 'MUL', 'NEG', 'NEG_LOCK', 'NOT', 'NOT_LOCK']
+uniformity of the other maps (shape = has ModRM, immediate class):
+ legacy map 1: 237 populated cells, majority (True, 0, ''), 62 exception cells, 2 cells with >1 shape, 0 cells differing by mode, 6 distinct shapes
+      (too many to list: 62) shape histogram [((True, 0, ''), 177), ((False, 0, ''), 30), ((False, 9, ''), 16), ((True, 1, ''), 11), ((True, 0, 'modany'), 4), ((True, 10, ''), 1)]
+ legacy map 2: 73 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ legacy map 3: 28 populated cells, majority (True, 1, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ legacy map 15: 24 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ vex map 1: 126 populated cells, majority (True, 0, ''), 9 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 3 distinct shapes
+      70 [(True, 1, '')] ['VPSHUFD', 'VPSHUFHW', 'VPSHUFLW']
+      71 [(True, 1, '')] ['VPSLLW', 'VPSRAW', 'VPSRLW']
+      72 [(True, 1, '')] ['VPSLLD', 'VPSRAD', 'VPSRLD']
+      73 [(True, 1, '')] ['VPSLLDQ', 'VPSLLQ', 'VPSRLDQ', 'VPSRLQ']
+      77 [(False, 0, '')] ['VZEROALL', 'VZEROUPPER']
+      C2 [(True, 1, '')] ['VCMPPD', 'VCMPPS', 'VCMPSD', 'VCMPSS']
+      C4 [(True, 1, '')] ['VPINSRW']
+      C5 [(True, 1, '')] ['VPEXTRW']
+      C6 [(True, 1, '')] ['VSHUFPD', 'VSHUFPS']
+ vex map 2: 149 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ vex map 3: 69 populated cells, majority (True, 1, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ vex map 5: 1 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ vex map 7: 2 populated cells, majority (True, 12, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ evex map 1: 109 populated cells, majority (True, 0, ''), 8 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 2 distinct shapes
+      70 [(True, 1, '')] ['VPSHUFD', 'VPSHUFHW', 'VPSHUFLW']
+      71 [(True, 1, '')] ['VPSLLW', 'VPSRAW', 'VPSRLW']
+      72 [(True, 1, '')] ['VPROLD', 'VPROLQ', 'VPRORD', 'VPRORQ', 'VPSLLD', 'VPSRAD']
+      73 [(True, 1, '')] ['VPSLLDQ', 'VPSLLQ', 'VPSRLDQ', 'VPSRLQ']
+      C2 [(True, 1, '')] ['VCMPPD', 'VCMPPS', 'VCMPSD', 'VCMPSS']
+      C4 [(True, 1, '')] ['VPINSRW']
+      C5 [(True, 1, '')] ['VPEXTRW_C5']
+      C6 [(True, 1, '')] ['VSHUFPD', 'VSHUFPS']
+ evex map 2: 186 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ evex map 3: 64 populated cells, majority (True, 1, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ evex map 4: 86 populated cells, majority (True, 0, ''), 11 exception cells, 2 cells with >1 shape, 0 cells differing by mode, 3 distinct shapes
+      24 [(True, 1, '')] ['SHLD']
+      2C [(True, 1, '')] ['SHRD']
+      69 [(True, 3, '')] ['IMUL']
+      6B [(True, 1, '')] ['IMUL']
+      80 [(True, 1, '')] ['ADC', 'ADD', 'AND', 'CCMPB', 'CCMPBE', 'CCMPF']
+      81 [(True, 3, '')] ['ADC', 'ADD', 'AND', 'CCMPB', 'CCMPBE', 'CCMPF']
+      83 [(True, 1, '')] ['ADC', 'ADD', 'AND', 'CCMPB', 'CCMPBE', 'CCMPF']
+      C0 [(True, 1, '')] ['RCL', 'RCR', 'ROL', 'ROR', 'SAR', 'SHL']
+      C1 [(True, 1, '')] ['RCL', 'RCR', 'ROL', 'ROR', 'SAR', 'SHL']
+      F6 [(True, 0, ''), (True, 1, '')] ['CTESTB', 'CTESTBE', 'CTESTF', 'CTESTL', 'CTESTLE', 'CTESTNB']
+      F7 [(True, 0, ''), (True, 3, '')] ['CTESTB', 'CTESTBE', 'CTESTF', 'CTESTL', 'CTESTLE', 'CTESTNB']
+ evex map 5: 51 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ evex map 6: 50 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ evex map 7: 2 populated cells, majority (True, 12, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ xop map 8: 26 populated cells, majority (True, 1, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ xop map 9: 34 populated cells, majority (True, 0, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+ xop map 10: 2 populated cells, majority (True, 12, ''), 0 exception cells, 0 cells with >1 shape, 0 cells differing by mode, 1 distinct shapes
+lt rows needed with whole-row granularity: 6 (plan assumed 6)
+
+==== (6) bit-packed entry widths ====
+root/sel entry: leaf needs 11 bits (largest space 1162 rows); selector node needs 4 kind + 11 arg bits
+   root runs 1703 x 12 bits = 2555 bytes ; sel 4964 entries x 12 bits = 7446 bytes
+   root runs 1703 x 13 bits = 2768 bytes ; sel 4964 entries x 13 bits = 8067 bytes
+   root runs 1703 x 14 bits = 2981 bytes ; sel 4964 entries x 14 bits = 8687 bytes
+   root runs 1703 x 16 bits = 3406 bytes ; sel 4964 entries x 16 bits = 9928 bytes
+   row word 20 bits x 3109 rows = 7773 bytes
+   row word 21 bits x 3109 rows = 8162 bytes
+   row word 22 bits x 3109 rows = 8550 bytes
+   row word 23 bits x 3109 rows = 8939 bytes
+   row word 24 bits x 3109 rows = 9327 bytes
+   row word 32 bits x 3109 rows = 12436 bytes
+selector model: 1108 nodes, 4964 entries x 2 = 9928 bytes (plan: 6,000 entries = 12,000)

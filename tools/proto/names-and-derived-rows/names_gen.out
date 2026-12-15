@@ -1,0 +1,3 @@
+3: hdr 1992 + base 498 + blob 4191 (5586 codes) + tok 256 = 6937 bytes; tokens: 128 132 2bf 32 64 add bf16 ca cmp cvt dq hf8 in le mov ms mul nd or pd ph ps sb sd sh ss st te ub vp
+1: hdr 1992 + base 498 + blob 5276 (7033 codes) + tok 256 = 8022 bytes; tokens: 132 213 2bf add bf16 ca cmp com cvt dq er hf8 in ld le mov nd or pd ph ps sd sh ss st sub te ub ul vcv
+baseline: blob 8283 + cp 498 = 8781 bytes

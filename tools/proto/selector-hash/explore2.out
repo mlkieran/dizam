@@ -1,0 +1,34 @@
+distinct canonical shapes 105 sum 2^k 10764 cells covered by top 10: 511
+   198 ('W',) (0, 1)
+   90 ('PP0', 'PP1') (0, 1, -1, -1)
+   49 ('PP0', 'PP1') (0, 1, -1, -1)
+   40 ('M64',) (0, 1)
+   39 ('PP0', 'PP1') (0, 1, 2, 3)
+   25 ('PP0', 'PP1') (-1, 0, 1, -1)
+   20 ('PP0', 'PP1') (-1, -1, 0, 1)
+   17 ('PP0', 'PP1') (0, 1, 2, 3)
+   17 ('PP0', 'PP1') (0, 1, 2, -1)
+   16 ('W', 'REX2') (0, 0, 0, 1)
+   16 ('PP0', 'PP1', 'B', 'NF') (0, 0, -1, 1, 2, 2, -1, 1, 3, 3, -1, -1, 0, 0, -1, -1)
+   13 ('W', 'PP0', 'PP1') (0, 1, 2, 3, -1, -1, -1, -1)
+   11 ('W', 'M64') (0, 0, 0, 1)
+   7 ('PP0', 'PP1') (0, 0, 1, 1)
+   6 ('W',) (0, 1)
+   6 ('PP0', 'PP1') (0, -1, 1, -1)
+   5 ('PP0', 'PP1', 'OSZ0', 'OSZ1') (0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, -2, -2, -2, -2)
+   5 ('PP0', 'PP1') (-1, 0, 1, 2)
+   5 ('PP0', 'PP1') (-1, 0, -1, 1)
+   5 ('W', 'PP0', 'PP1') (0, 1, -1, -1, 2, 3, 4, 5)
+   5 ('PP0', 'PP1') (0, 1, -1, 2)
+   5 ('W', 'PP0', 'PP1') (0, -1, 1, 2, -1, -1, -1, -1)
+   4 ('MOD3', 'PP0', 'PP1') (0, 0, 1, 1, 2, 3, 4, 5)
+   4 ('W', 'PP0', 'PP1') (0, 1, 2, 3, 4, 4, 5, 5)
+   4 ('W', 'PP0', 'PP1') (-1, -1, 0, 1, -1, -1, 2, -1)
+shapes by size [(2, 8), (4, 25), (8, 39), (16, 22), (32, 2), (64, 1), (128, 5), (1024, 1), (4096, 2)]
+{'2^k': 13288, 'reachable': 10730, 'valid': 8919, 'err': 1811, 'outcomes': 2568, 'rows': 2216, 'cells_with_err': 352}
+non-single cells 776 distinct row sets 717
+rows that belong to >1 distinct multi/digit row set: 0
+rows of multi/digit cells that are also the single row of another cell: 0 []
+/digit cells 46 with 8 distinct rows 24 dummy rows needed for row = base + reg in the others 99
+extensions that look AMD-only present: ['3DNOW', '3DNOW_PREFETCH', 'AMD_INVLPGB', 'FMA4', 'SVM', 'TBM', 'XOP']
+multi/digit row sets mixing AMD-segment rows with others: 2 ['legacy/1/01', 'legacy/1/0D']

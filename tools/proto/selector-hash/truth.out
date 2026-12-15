@@ -1,0 +1,45 @@
+cells 1563 Counter({'one': 787, 'multi': 730, 'digit': 46}) rows 3053
+time 45.0s
+multi cells 730 reachable states enumerated 14628960
+cells where two different rows match the same state: 0 states 0
+cells with an unresolvable tie (equal specificity): 0
+rows that never win in their cell (shadowed everywhere): 0
+exact cells by number of relevant bits: [(1, 6), (2, 199), (3, 103), (4, 40), (5, 27), (6, 38), (7, 29), (8, 149), (9, 48), (10, 36), (11, 34), (12, 4), (13, 2), (14, 4), (15, 1), (16, 8), (19, 2)] sum 2^k = 1882432
+exact bit usage (cells): [('PP1', 652), ('PP0', 638), ('W', 460), ('MOD3', 374), ('L0', 344), ('B', 324), ('X4', 320), ('L1', 288), ('M64', 140), ('Z', 134), ('AAANZ', 77), ('REX2', 69), ('REG0', 30), ('REG1', 30), ('REG2', 30), ('RM0', 26), ('RM1', 26), ('RM2', 26), ('A67', 19), ('NF', 19), ('A01NZ', 19), ('OSZ0', 18), ('P66', 16), ('M16', 14), ('F_MODEP5', 2), ('F_MPXMODE', 2), ('ANYB', 1), ('F_P4', 1), ('F_WBNOINVD', 1), ('F_PREFETCHIT', 1), ('F_PREFETCHRST', 1), ('F_CLDEMOTE', 1), ('F_CET', 1), ('F_IBHF', 1), ('F_TZCNT', 1), ('F_LZCNT', 1), ('F_MODE_SHORT_UD0', 1)]
+    legacy 28 ['A67', 'ANYB', 'F_CET', 'F_CLDEMOTE', 'F_IBHF', 'F_LZCNT', 'F_MODEP5', 'F_MODE_SHORT_UD0', 'F_MPXMODE', 'F_P4', 'F_PREFETCHIT', 'F_PREFETCHRST', 'F_TZCNT', 'F_WBNOINVD', 'M64', 'MOD3', 'OSZ0', 'P66', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'REX2', 'RM0', 'RM1', 'RM2', 'W']
+    vex 14 ['A67', 'L0', 'M16', 'M64', 'MOD3', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'RM0', 'RM1', 'RM2', 'W']
+    evex 21 ['A01NZ', 'A67', 'AAANZ', 'B', 'L0', 'L1', 'M16', 'M64', 'MOD3', 'NF', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'RM0', 'RM1', 'RM2', 'W', 'X4', 'Z']
+    xop 4 ['L0', 'PP0', 'PP1', 'W']
+exact distinct bit sets: 81
+exact sum of distinct outcomes (rows + error if present): 2879
+relaxed cells by number of relevant bits: [(1, 464), (2, 160), (3, 80), (4, 17), (6, 2), (7, 4), (9, 1), (12, 2)] sum 2^k = 11824
+relaxed bit usage (cells): [('W', 357), ('PP0', 341), ('PP1', 202), ('M64', 63), ('MOD3', 37), ('REG2', 20), ('REG0', 19), ('REG1', 18), ('REX2', 17), ('OSZ0', 16), ('B', 16), ('NF', 16), ('P66', 13), ('RM0', 4), ('RM1', 4), ('RM2', 4), ('F_MODEP5', 2), ('A67', 2), ('F_MPXMODE', 2), ('ANYB', 1), ('F_P4', 1), ('F_WBNOINVD', 1), ('F_PREFETCHIT', 1), ('F_PREFETCHRST', 1), ('F_CLDEMOTE', 1), ('F_CET', 1), ('F_IBHF', 1), ('F_TZCNT', 1), ('F_LZCNT', 1), ('F_MODE_SHORT_UD0', 1), ('L0', 1)]
+    legacy 28 ['A67', 'ANYB', 'F_CET', 'F_CLDEMOTE', 'F_IBHF', 'F_LZCNT', 'F_MODEP5', 'F_MODE_SHORT_UD0', 'F_MPXMODE', 'F_P4', 'F_PREFETCHIT', 'F_PREFETCHRST', 'F_TZCNT', 'F_WBNOINVD', 'M64', 'MOD3', 'OSZ0', 'P66', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'REX2', 'RM0', 'RM1', 'RM2', 'W']
+    vex 6 ['L0', 'M64', 'MOD3', 'PP0', 'PP1', 'W']
+    evex 10 ['B', 'M64', 'MOD3', 'NF', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'W']
+    xop 1 ['W']
+relaxed distinct bit sets: 57
+relaxed sum of distinct outcomes (rows + error if present): 2216
+field cells by number of relevant bits: [(1, 250), (2, 335), (3, 87), (4, 46), (5, 3), (6, 1), (7, 5), (10, 1), (12, 2)] sum 2^k = 13288
+field bit usage (cells): [('PP0', 429), ('PP1', 429), ('W', 308), ('M64', 63), ('MOD3', 36), ('REG0', 21), ('REG1', 21), ('REG2', 21), ('OSZ0', 18), ('OSZ1', 18), ('REX2', 17), ('B', 16), ('NF', 16), ('M16', 9), ('RM0', 4), ('RM1', 4), ('RM2', 4), ('F_MODEP5', 2), ('EA16', 2), ('EA64', 2), ('F_MPXMODE', 2), ('P66', 1), ('ANYB', 1), ('F_P4', 1), ('F_WBNOINVD', 1), ('F_PREFETCHIT', 1), ('F_PREFETCHRST', 1), ('F_CLDEMOTE', 1), ('F_CET', 1), ('F_IBHF', 1), ('F_TZCNT', 1), ('F_LZCNT', 1), ('F_MODE_SHORT_UD0', 1), ('L0', 1)]
+    legacy 31 ['ANYB', 'EA16', 'EA64', 'F_CET', 'F_CLDEMOTE', 'F_IBHF', 'F_LZCNT', 'F_MODEP5', 'F_MODE_SHORT_UD0', 'F_MPXMODE', 'F_P4', 'F_PREFETCHIT', 'F_PREFETCHRST', 'F_TZCNT', 'F_WBNOINVD', 'M16', 'M64', 'MOD3', 'OSZ0', 'OSZ1', 'P66', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'REX2', 'RM0', 'RM1', 'RM2', 'W']
+    vex 6 ['L0', 'M64', 'MOD3', 'PP0', 'PP1', 'W']
+    evex 10 ['B', 'M64', 'MOD3', 'NF', 'PP0', 'PP1', 'REG0', 'REG1', 'REG2', 'W']
+    xop 1 ['W']
+field distinct bit sets: 43
+field sum of distinct outcomes (rows + error if present): 2568
+field sets: [(('PP',), 307), (('W',), 204), (('W', 'PP'), 63), (('M64',), 40), (('REX2', 'W'), 16), (('NF', 'B', 'PP'), 16), (('MOD3', 'PP'), 13), (('M64', 'W'), 12), (('OSZ', 'PP'), 7), (('OSZ', 'M16'), 5), (('REG', 'MOD3'), 5), (('M64', 'W', 'PP'), 4), (('W', 'REG'), 4), (('REG', 'PP'), 3), (('OSZ', 'M16', 'M64'), 2), (('F_MODEP5', 'PP'), 2), (('F_MPXMODE', 'MOD3', 'PP'), 2), (('W', 'REG', 'MOD3', 'PP'), 2), (('OSZ', 'M64', 'MOD3'), 2), (('W', 'MOD3', 'PP'), 2), (('MOD3',), 2), (('P66',), 1), (('ANYB', 'F_P4', 'PP'), 1), (('REX2',), 1), (('OSZ', 'M16', 'RM', 'REG', 'MOD3'), 1), (('RM', 'REG', 'MOD3'), 1), (('OSZ', 'M16', 'REG', 'MOD3'), 1), (('EA', 'M64'), 1), (('EA', 'M64', 'RM', 'REG', 'MOD3', 'PP'), 1), (('F_WBNOINVD', 'PP'), 1), (('F_PREFETCHIT', 'F_PREFETCHRST', 'REG', 'MOD3'), 1), (('F_CLDEMOTE', 'REG', 'MOD3', 'PP'), 1), (('F_CET', 'F_IBHF', 'W', 'RM', 'REG', 'MOD3', 'PP'), 1), (('F_TZCNT', 'PP'), 1), (('F_LZCNT', 'PP'), 1), (('F_MODE_SHORT_UD0',), 1), (('M64', 'MOD3', 'PP'), 1), (('LL',), 1)]
+   legacy map 1 01 rows 74 exact bits 12 | relaxed 12 | field 12 ['EA', 'M64', 'RM', 'REG', 'MOD3', 'PP']
+   legacy map 1 1E rows 24 exact bits 12 | relaxed 12 | field 12 ['F_CET', 'F_IBHF', 'W', 'RM', 'REG', 'MOD3', 'PP']
+   legacy map 0 D9 rows 41 exact bits 9 | relaxed 9 | field 10 ['OSZ', 'M16', 'RM', 'REG', 'MOD3']
+   legacy map 0 DB rows 17 exact bits 7 | relaxed 7 | field 7 ['RM', 'REG', 'MOD3']
+   legacy map 0 DD rows 15 exact bits 6 | relaxed 6 | field 7 ['OSZ', 'M16', 'REG', 'MOD3']
+   legacy map 1 1C rows 10 exact bits 7 | relaxed 7 | field 7 ['F_CLDEMOTE', 'REG', 'MOD3', 'PP']
+   legacy map 1 AE rows 29 exact bits 10 | relaxed 7 | field 7 ['W', 'REG', 'MOD3', 'PP']
+   legacy map 1 C7 rows 16 exact bits 9 | relaxed 7 | field 7 ['W', 'REG', 'MOD3', 'PP']
+   legacy map 1 18 rows 15 exact bits 6 | relaxed 6 | field 6 ['F_PREFETCHIT', 'F_PREFETCHRST', 'REG', 'MOD3']
+   legacy map 1 71 rows 6 exact bits 6 | relaxed 3 | field 5 ['REG', 'PP']
+   legacy map 1 72 rows 6 exact bits 6 | relaxed 3 | field 5 ['REG', 'PP']
+   legacy map 1 73 rows 6 exact bits 6 | relaxed 3 | field 5 ['REG', 'PP']
+   legacy map 0 6D rows 4 exact bits 3 | relaxed 3 | field 4 ['OSZ', 'PP']
+   legacy map 0 6F rows 4 exact bits 3 | relaxed 3 | field 4 ['OSZ', 'PP']

@@ -1,0 +1,12 @@
+tree3 clang -Os: text=552 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree3 clang -O2: text=561 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree3 gcc -Os: text=512 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree3 gcc -O2: text=592 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree1 clang -Os: text=390 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree1 clang -O2: text=417 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree1 gcc -Os: text=368 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+tree1 gcc -O2: text=448 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+base clang -Os: text=204 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+base clang -O2: text=702 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+base gcc -Os: text=192 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures
+base gcc -O2: text=288 undefined=[] :: 1986 names x 25 caps = 49650 checks, 0 failures

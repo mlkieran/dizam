@@ -1,0 +1,73 @@
+cells: one 787, digit 46, multi 730
+distinct canonical shapes (mask, ordinal table), digit cells included: 106 ; distinct masks 39 ; sum of 2^k 10810
+variant direct     : shapes 107 (second-level 0, split tops 0), recipes 40, table bytes before overlap 14907, pool 13027 B, shp 107 x u32 = 428 B (bit-packed 6+14 bits: 271 B), rcp 40 x 9 = 360 B  => 13815 B  [3.0s]
+variant comp       : shapes 107 (second-level 0, split tops 0), recipes 41, table bytes before overlap 14886, pool 13027 B, shp 107 x u32 = 428 B (bit-packed 6+14 bits: 271 B), rcp 41 x 9 = 369 B  => 13824 B  [1.2s]
+variant split      : shapes 158 (second-level 51, split tops 11), recipes 39, table bytes before overlap 1701, pool 1364 B, shp 158 x u32 = 632 B (bit-packed 6+11 bits: 339 B), rcp 39 x 9 = 351 B  => 2347 B  [0.6s]
+variant split+merge: shapes 158 (second-level 51, split tops 11), recipes 32, table bytes before overlap 1773, pool 1449 B, shp 158 x u16 = 316 B (bit-packed 5+11 bits: 319 B), rcp 32 x 9 = 288 B  => 2053 B  [0.6s]
+gather magics: 47 masks, 20208 candidates tried, 2.89s ; compression search: 320000 candidates, 1.13s
+rows renumbered per space (space-relative ids start at 8): {'legacy': 1234, 'vex': 586, 'evex': 1148, 'xop': 85} max id 1241
+root (direct): 287 distinct 8-blocks, pool 2144 entries x 18 bits = 4827 B (as 3-byte entries 6432 B), block index 963 B
+   TOTAL direct: root idx 963 + root pool 4827 + shp 428 + rcp 360 + tab 13027 = 19605 B
+root (comp): 287 distinct 8-blocks, pool 2144 entries x 18 bits = 4827 B (as 3-byte entries 6432 B), block index 963 B
+   TOTAL comp: root idx 963 + root pool 4827 + shp 428 + rcp 369 + tab 13027 = 19614 B
+root (split): 287 distinct 8-blocks, pool 2144 entries x 18 bits = 4827 B (as 3-byte entries 6432 B), block index 963 B
+   TOTAL split: root idx 963 + root pool 4827 + shp 632 + rcp 351 + tab 1364 = 8137 B
+root (split+merge): 287 distinct 8-blocks, pool 2144 entries x 18 bits = 4827 B (as 3-byte entries 6432 B), block index 963 B
+   TOTAL split+merge: root idx 963 + root pool 4827 + shp 316 + rcp 288 + tab 1449 = 7843 B
+root alternative (split): 16-bit pool 2144 entries = 4291 B + index 963 B + 679 cell records x 18 bits = 1531 B  -> 6785 B (one more load)
+V3 (no renumbering): 717 distinct row lists, row pool 2337 entries x 12 bits = 3509 B; root entry needs 12 (slice) + 7 (shape) bits
+V1 direct per-cell row tables: 671 distinct cell tables, 12932 entries (+671 header words) -> 12-bit 20405 B / 16-bit 27206 B, recipes 38 x 9 = 342 B
+V2 multiply-shift per-cell row tables, error tail implicit (h >= n): 16092 entries (+671 headers) -> 12-bit 25145 B / 16-bit 33526 B, recipes 92 x 10 = 920 B  [0.5s]
+V2 same, error entries stored (no bound check): 16644 entries -> 12-bit 25973 B / 16-bit 34630 B, recipes 92 x 9 = 828 B
+V2 table length histogram (cells): [(2, 389), (3, 80), (4, 110), (5, 18), (6, 24), (7, 18), (8, 4), (9, 3), (10, 2), (12, 3), (13, 3), (14, 1), (15, 3), (16, 4), (64, 1), (117, 1), (124, 1), (127, 1), (128, 2), (1024, 1), (4093, 1), (8192, 1)]
+
+CHOSEN = split+merge.  recipes:
+   rcp  0 mask 00000000 mul 00000000 sh  0  cells   0  
+   rcp  1 mask 00808000 mul 00008100 sh 30  cells  17  REX2 W
+   rcp  2 mask 00006100 mul 00220000 sh 29  cells   5  M16 A01NZ/OSZ0 OSZ1
+   rcp  3 mask 00001000 mul 00000001 sh 12  cells   1  AAANZ/P66
+   rcp  4 mask 00830080 mul 00202100 sh 28  cells  56  M64 PP0 PP1 W
+   rcp  5 mask 00030000 mul 00000001 sh 16  cells 310  PP0 PP1
+   rcp  6 mask 00036000 mul 00021000 sh 28  cells   7  A01NZ/OSZ0 OSZ1 PP0 PP1
+   rcp  7 mask 00000038 mul 00000001 sh  3  cells  46  REG0 REG1 REG2
+   rcp  8 mask 10070000 mul 00001008 sh 28  cells   1  PP0 PP1 ANYB/X4 B/F_P4
+   rcp  9 mask 00006180 mul 00220000 sh 28  cells   2  M64 M16 A01NZ/OSZ0 OSZ1
+   rcp 10 mask 00000078 mul 00000001 sh  3  cells  11  REG0 REG1 REG2 MOD3
+   rcp 11 mask 14030000 mul 00004006 sh 28  cells  18  PP0 PP1 F_MODEP5/NF B/F_P4
+   rcp 12 mask 00000680 mul 00600000 sh 29  cells   1  M64 EA16 EA64
+   rcp 13 mask 00030078 mul 00804000 sh 26  cells   3  REG0 REG1 REG2 MOD3 PP0 PP1
+   rcp 14 mask 80030000 mul 00002001 sh 29  cells   1  PP0 PP1 F_WBNOINVD/Z
+   rcp 15 mask 00030040 mul 00804000 sh 29  cells  15  MOD3 PP0 PP1
+   rcp 16 mask 02030040 mul 00402040 sh 28  cells   2  MOD3 PP0 PP1 F_MPXMODE
+   rcp 17 mask 00830000 mul 00002100 sh 29  cells  63  PP0 PP1 W
+   rcp 18 mask 000060C0 mul 00420000 sh 28  cells   2  MOD3 M64 A01NZ/OSZ0 OSZ1
+   rcp 19 mask 01030000 mul 00002080 sh 29  cells   1  PP0 PP1 F_TZCNT
+   rcp 20 mask 00430000 mul 00002200 sh 29  cells   1  PP0 PP1 F_LZCNT
+   rcp 21 mask 08000000 mul 00000001 sh 27  cells   1  F_MODE_SHORT_UD0
+   rcp 22 mask 00880000 mul 00000900 sh 30  cells 204  F_CET W
+   rcp 23 mask 000300C0 mul 00404000 sh 28  cells   1  MOD3 M64 PP0 PP1
+   rcp 24 mask 60000000 mul 00000001 sh 29  cells   1  F_PREFETCHIT/L0 F_PREFETCHRST/L1
+   rcp 25 mask 00830040 mul 00402100 sh 28  cells   2  MOD3 PP0 PP1 W
+   rcp 26 mask 00800038 mul 02000100 sh 28  cells   4  REG0 REG1 REG2 W
+   rcp 27 mask 00000007 mul 00000001 sh  0  cells   0  RM0 RM1 RM2
+   rcp 28 mask 00000087 mul 11000000 sh 28  cells   0  RM0 RM1 RM2 M64
+   rcp 29 mask 00000687 mul 200C0000 sh 26  cells   0  RM0 RM1 RM2 M64 EA16 EA64
+   rcp 30 mask 00130000 mul 00002800 sh 29  cells   0  PP0 PP1 F_CLDEMOTE
+   rcp 31 mask 00A80007 mul 20000090 sh 26  cells   0  RM0 RM1 RM2 F_CET F_IBHF W
+probe-table bytes per shape (first level + its second-level tables): shapes [(2, 2), (4, 18), (8, 49), (16, 26), (20, 2), (24, 1), (28, 2), (32, 1), (60, 1), (72, 1), (88, 1), (132, 1), (384, 1)]
+same, counted per cell: [(2, 2), (4, 529), (8, 133), (16, 100), (20, 3), (24, 1), (28, 2), (32, 1), (60, 1), (72, 1), (88, 1), (132, 1), (384, 1)]
+   legacy/1/01    rows 74  key bits 12 (4096 keys)  first table  64 B (REG0 REG1 REG2 MOD3 PP0 PP1)  second-level tables 16, 320 B  [split]
+   legacy/1/1E    rows 24  key bits 12 (4096 keys)  first table  64 B (REG0 REG1 REG2 MOD3 PP0 PP1)  second-level tables  2,  68 B  [split]
+   legacy/0/D9    rows 41  key bits 10 (1024 keys)  first table  16 B (REG0 REG1 REG2 MOD3)  second-level tables  7,  56 B  [split]
+   legacy/0/DB    rows 17  key bits  7 (128 keys)  first table  16 B (REG0 REG1 REG2 MOD3)  second-level tables  1,   8 B  [split]
+   legacy/0/DD    rows 15  key bits  7 (128 keys)  first table  16 B (REG0 REG1 REG2 MOD3)  second-level tables  2,  16 B  [split]
+   legacy/1/1C    rows 10  key bits  7 (128 keys)  first table  16 B (REG0 REG1 REG2 MOD3)  second-level tables  2,  12 B  [split]
+   legacy/1/AE    rows 29  key bits  7 (128 keys)  first table  64 B (REG0 REG1 REG2 MOD3 PP0 PP1)  second-level tables  6,  24 B  [split]
+   legacy/1/C7    rows 16  key bits  7 (128 keys)  first table  16 B (REG0 REG1 REG2 MOD3)  second-level tables  8,  44 B  [split]
+   legacy/1/18    rows 15  key bits  6 (64 keys)  first table  16 B (REG0 REG1 REG2 MOD3)  second-level tables  3,  12 B  [split]
+   legacy/1/71    rows  6  key bits  5 (32 keys)  first table   4 B (PP0 PP1)  second-level tables  2,  16 B  [split]
+   legacy/1/73    rows  6  key bits  5 (32 keys)  first table   4 B (PP0 PP1)  second-level tables  2,  16 B  [split]
+   legacy/0/6D    rows  4  key bits  4 (16 keys)  first table  16 B (A01NZ/OSZ0 OSZ1 PP0 PP1)  second-level tables  0,   0 B  [top]
+cells that need the second probe: 12 of 776
+identity /digit shape present: True ; /digit cells 46 of which full identity 24
+total build time 6.4s

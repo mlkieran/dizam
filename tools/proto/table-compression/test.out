@@ -1,0 +1,4 @@
+root: 5120 cells checked (three rank variants), 0 mismatches
+rows: 3109 rows checked (mnemonic, descriptor, template offset/count/slots, attr), 0 mismatches
+lt: 1280 shape bytes checked, 0 mismatches
+PASS

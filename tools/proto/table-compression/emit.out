@@ -1,0 +1,13 @@
+root: 20 rows; rk 961 bytes + root 1564 entries x 2 = 4089 ; sm_root u16 (+64 over the u8 plan table)
+root P32: bm 640 + pre 160 + root 3128 = 3928
+mnemonic ids used: 1986 (11 bits hold 2048)
+templates 532, distinct slots 295, pool 1083 entries = 2166 bytes
+rows 3101 (+8 error rows) x 4 = 12436 ; shape records 736 x 4 = 2944 ; attr records 1221 ; descriptors 117
+lt map 0: 35 cells differ between the 16/32 and 64-bit rows; merged into one row with bit 7
+  vex map 1 distinct shape bytes: [0, 16, 17]
+  evex map 1 distinct shape bytes: [16, 17]
+  evex map 4 distinct shape bytes: [16, 17, 19, 29, 30]
+  shared palette: 6 shape bytes ['0x10', '0x11', '0x0', '0x13', '0x1d', '0x1e']
+generator time so far 0.33 s
+selector model check: 449720 sample points (40 per pattern, 11243 patterns): 449720 reach the pattern's own row, 0 reach a more specific overlapping pattern's row, 0 wrong; longest walk 6 nodes
+REG8 candidates (reg nodes with only leaves): 42 blocks, 85 padding rows if rows were block-aligned

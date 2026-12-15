@@ -1,0 +1,4 @@
+model (W, mode, VL folded)         total  3053  {'evex': 979, 'evex map4': 169, 'legacy': 1234, 'vex': 586, 'xop': 85}
+W kept as a key outside legacy     total  3198  {'evex': 1056, 'evex map4': 175, 'legacy': 1234, 'vex': 648, 'xop': 85}
+W and mode kept                    total  3337  {'evex': 1057, 'evex map4': 175, 'legacy': 1362, 'vex': 648, 'xop': 95}
+model but one row per VL           total  4847  {'evex': 2444, 'evex map4': 169, 'legacy': 1234, 'vex': 911, 'xop': 89}

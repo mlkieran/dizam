@@ -1,0 +1,17 @@
+lt (map0 16/32, map0 64, map1 = VEX1 = EVEX1, EVEX map4)     1024    8    1024
+mrm, imm_k, sm_shape, pfx_set+pfx_clr (plan, fixed)                        536
+root_ix (row*32 + (op>>3)) -> pool offset                     640   12     963
+root_pool (overlapped deduped 8-blocks)                      2152   16    4304
+sel                                                          4692   16    9384
+sm_root, sm_pool, fb, fn (plan)                                            208
+row: mnemonic 11 | dsc class 7                               3061   18    6891
+dsc_pool                                                       65   32     260
+aux: pair index                                              3061   11    4212
+pair: tpl off 10 | count 3 | attr 10                         1501   23    4319
+tpl pool (overlap-merged, no header)                          890   16    1780
+attr (8 B, plan; not measurable)                              987   64    7896
+flg (20 B, plan)                                              132  160    2640
+impl (12 B, plan)                                             228   96    2736
+(a) length 1560  (b) length+decode 23570  (c) +detail 47153 (detail part 23583)
+lt packed 6-bit alt: 771
+plan layout with real counts: root 20x512=10240, dsc 12244, aux 12244

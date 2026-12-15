@@ -1,0 +1,37 @@
+trie: nodes 1046 entries 4692 (x2 = 9384 bytes) ambiguous leaves 10
+node kinds [('pp', 469), ('W', 325), ('osz', 56), ('reg', 55), ('mod3', 43), ('mode', 30), ('modreg', 15), ('rm', 12), ('feat:MPXMODE', 11), ('feat:MODEP5', 6), ('k10', 4), ('asz', 4), ('feat:CET', 3), ('LL', 2), ('feat:PREFETCHIT', 2), ('k11', 1), ('feat:P4', 1), ('feat:WBNOINVD', 1), ('feat:PREFETCHRST', 1), ('feat:CLDEMOTE', 1), ('feat:IBHF', 1), ('feat:TZCNT', 1), ('feat:LZCNT', 1), ('feat:MODE_SHORT_UD0', 1)]
+cell depth histogram [(0, 787), (1, 619), (2, 146), (3, 9), (4, 1), (5, 1)]
+/digit cells: 46, their nodes 46 (not shared with multi cells: 46), entries only they use: 368
+entries reachable from the 730 multi cells: 4324
+cells with ambiguous leaves: [('legacy/0/62', 2), ('legacy/0/D9', 4), ('legacy/0/DD', 4)]
+  ambiguous rows: BOUND[489] BOUND[490]
+      BOUND[489]             ppkey=no66 reg=None  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a
+      BOUND[490]             ppkey=66 reg=None  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a
+  ambiguous rows: BOUND[489] BOUND[490]
+      BOUND[489]             ppkey=no66 reg=None  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a
+      BOUND[490]             ppkey=66 reg=None  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a
+  ambiguous rows: FLDENV[34] FLDENV[35]
+      FLDENV[34]             ppkey=no66 reg=4  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FLDENV[35]             ppkey=66 reg=4  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FLDENV[34] FLDENV[35]
+      FLDENV[34]             ppkey=no66 reg=4  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FLDENV[35]             ppkey=66 reg=4  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FNSTENV[38] FNSTENV[39]
+      FNSTENV[38]            ppkey=no66 reg=6  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FNSTENV[39]            ppkey=66 reg=6  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FNSTENV[38] FNSTENV[39]
+      FNSTENV[38]            ppkey=no66 reg=6  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FNSTENV[39]            ppkey=66 reg=6  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FRSTOR[116] FRSTOR[117]
+      FRSTOR[116]            ppkey=no66 reg=4  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FRSTOR[117]            ppkey=66 reg=4  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FRSTOR[116] FRSTOR[117]
+      FRSTOR[116]            ppkey=no66 reg=4  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FRSTOR[117]            ppkey=66 reg=4  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FNSAVE[119] FNSAVE[120]
+      FNSAVE[119]            ppkey=no66 reg=6  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FNSAVE[120]            ppkey=66 reg=6  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+  ambiguous rows: FNSAVE[119] FNSAVE[120]
+      FNSAVE[119]            ppkey=no66 reg=6  patterns: mode=16 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=0 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=0 rep=None w=0 mod=mem modx=None lock=n/a
+      FNSAVE[120]            ppkey=66 reg=6  patterns: mode=16 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=32 osz66=1 rep=None w=None mod=mem modx=None lock=n/a || mode=64 osz66=1 rep=None w=0 mod=mem modx=None lock=n/a
+root: 20 rows x 32 blocks, 288 distinct blocks, overlapped pool 2152 entries -> index 640 x 12 bit = 963 B, pool x16 bit = 4304 B

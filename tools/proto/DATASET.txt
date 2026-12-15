@@ -1,0 +1,191 @@
+patterns.json - normalised Intel XED instruction patterns
+=========================================================
+
+Source   : github.com/intelxed/xed, tag v2026.11.29 (commit 65b44abb914477fa25fbe78f0dcc6abd4d6586f1),
+           datafiles/ text files only (Apache-2.0).  Nothing from XED was built or executed.
+Built by : ../tools/build_dataset.py (uses xedparse.py, xedcfg.py; Python standard library only)
+             python -I build_dataset.py <xed checkout> <out dir>
+           Output is deterministic (two runs gave the same SHA-256).
+Checked  : ../tools/check_nasm.py (112 NASM-assembled encodings looked up, each resolves to exactly the
+           expected iclass); ../tools/show.py prints records for reading by hand.
+
+Totals (measured): 11,243 patterns, 2,038 iclasses, 0 patterns with normalise errors.
+  space/map      patterns  iclasses        space/map      patterns  iclasses
+  legacy map 0        886       278        evex map 1        1249       197
+  legacy map 1       1024       443        evex map 2        1743       371
+  legacy map 2        198        91        evex map 3         524       127
+  legacy map 3         73        33        evex map 4        2318       133
+  legacy map 15        48        24        evex map 5         870       144
+  vex map 1           705       214        evex map 6         392        74
+  vex map 2           707       219        evex map 7           4         4
+  vex map 3           298        78        xop map 8           60        26
+  vex map 5             4         4        xop map 9          128        42
+  vex map 7             4         4        xop map 10           8         3
+  per space: legacy 2229, vex 1718, evex 7100, xop 196.
+
+Which patterns are included
+---------------------------
+* The file list is the one a default XED build uses (every chip/technology knob on: all of
+  pysrc/xed_chips_to_layers.py CHIPS_TO_LAYER including amd, via, knl/knm, future; plus the fixed list in
+  xed_mbuild.py:_configure_libxed_extensions).  121 cfg files are read with XED's add_file() priority rules;
+  the 130 files of type "dec-instructions" are parsed.  The list is in meta.dec_instruction_files.
+* Raw PATTERN lines in those files: 11,262.  Removed exactly as XED's generator does:
+    16 by UDELETE (unames AMD_BSR AMD_LZCNT NOP0F1A NOP0F1B NOP0F1C NOP0F1E NOP0F1E_F3_70 NORM_BSR
+       PREFETCH_RESERVED_0F0Dr2), 3 by VERSION override (older WBINVD / BSF records).
+* The plan's 11,270 patterns / 2,046 iclasses are reproduced by counting every instruction file in the tree
+  with no deletions (11,262 + the 8 one-pattern iclasses NOP2..NOP9 of datafiles/xed-nops.txt).  xed-nops.txt
+  is an "enc-instructions"-only file: it is not part of XED's decoder and is NOT in this dataset.
+* KNC/MVEX is not in this XED tag's build and is not here.  Rows XED lacks (undocumented opcodes etc.)
+  are not here either.
+
+File layout
+-----------
+{ "meta": {...}, "widths": {...}, "patterns": [ one object per PATTERN line, one per text line ] }
+meta    : xed_tag, n_patterns, n_iclasses, n_normalise_failures, dec_instruction_files, and stage1 (raw
+          counts, UDELETE names, version drops, parser problems = []).
+widths  : XED width code -> {"xtype": default element type, "bits": [bits at EOSZ16, EOSZ32, EOSZ64]}
+          (from the "widths" files; values given in bytes were multiplied by 8).
+mnemonics.txt : the 2,038 unique iclass names, sorted, one per line.
+
+null means "the pattern does not constrain this" unless stated otherwise.
+
+Identity
+  id             0-based index in "patterns" (stable for this build only).
+  iclass         XED instruction class, verbatim (ADD, ADD_LOCK, REP_MOVSB, JNLE, CALL_NEAR, ...).
+  iform          XED IFORM if the block states one, else null (3,471 are null; XED derives those at build
+                 time and that derivation is NOT reproduced here).
+  nt, file, block, sub   XED nonterminal (INSTRUCTIONS / AVX_INSTRUCTIONS / EVEX_INSTRUCTIONS /
+                 XOP_INSTRUCTIONS), source file, block number in that file, pattern number in the block.
+  pattern        PATTERN text after XED state-macro expansion (mode64 -> MODE=2, W1 -> REXW=1 SKIP_OSZ=1 ...).
+  pattern_src    PATTERN text as written.            operands_src   OPERANDS text (macros expanded).
+  normalise_errors   list of reasons; empty for every record in this build.  The normaliser is strict: every
+                 pattern token must be consumed by a rule or the record is flagged.
+
+Opcode
+  space          "legacy" | "vex" | "evex" | "xop"   (XED VEXVALID absent / 1 / 2 / 3).
+  map            integer.  legacy: 0 = one-byte, 1 = 0F, 2 = 0F 38, 3 = 0F 3A, 15 = SYNTHETIC id for 3DNow!
+                 (0F 0F); vex/evex/xop: the MAP= value (the mmmmm field).
+  amd3dnow       true for map 15.  There "opcode" is the TRAILING suffix byte (after ModRM/SIB/disp); the
+                 pattern has no immediate NT although one byte follows the operand bytes.
+  opcode, opcode_hex   opcode byte (int / two hex digits).  With srm=true the low 3 bits are 0.
+  srm            true when the low 3 opcode bits carry a register (XED "0bxxxx_x SRM[...]" form), 17 records.
+  srm_fixed      required value of those 3 bits if fixed (NOP/PAUSE at 90, XCHG r8,rAX), else null.
+  srm_not        list of forbidden values (XCHG 90+r: [0]), else null.
+
+ModRM
+  modrm          true when a ModRM byte is present.
+  mod            "mem" (mod != 3) | "reg" (mod == 3) | "any" (mod ignored: MOV CR/DR, 8 records) | null (no ModRM).
+  mod_exact      0/1/2 when one specific memory mod is required (6 records), else null.
+  reg            required ModRM.reg (/digit) or null for /r.     reg_range  [lo,hi] inclusive (4 NOP 0F 1C records).
+  rm             required ModRM.rm or null.
+  modrm_nt       pattern has MODRM() (normal memory operand parsing).
+  vsib           "xmm"/"ymm"/"zmm" for VSIB patterns, else null.   need_sib   true = SIB byte required (AMX).
+
+Prefixes
+  osz66          0 / 1 / null : XED OSZ (66 prefix absent / present).   legacy space only.
+  rep            0 / 2 / 3 / null : XED REP (no F2/F3, F2, F3).         legacy space only.
+  rep_not        [3] = "not F3", else null.
+  pp             summary string.
+                 legacy : "any", "NP" (REP=0 OSZ=0: no 66/F2/F3), "66" (OSZ=1, REP 0 or unstated),
+                          "F2", "F3", "66+F2", "66+F3", "F2 no66", "F3 no66", "no66", "noF2F3", "notF3".
+                          XED does not say whether a 66 is a mandatory prefix or an operand-size prefix;
+                          "66"/"no66" on map-0 rows (CBW/CWDE, PUSHA/PUSHAD ...) are operand-size selectors.
+                 vex/evex/xop : "NP" | "66" | "F2" | "F3" | "any".
+  vex_pp         the encoded 2-bit pp field: 0 none, 1 66, 2 F3, 3 F2.  NOTE XED's own VEX_PREFIX numbering
+                 (visible in "pattern") is different: 2 = F2, 3 = F3.
+  lock           "required" (iclass *_LOCK) | "forbidden" (the unlocked twin) | "n/a" (not mentioned).
+  asz67          0 = 67 prefix must be absent (JMPABS only), else null.
+  misc_nts       BRANCH_HINT, CET_NO_TRACK, OVERRIDE_SEG0/1, REMOVE_SEGMENT if present (no encoding constraint).
+
+Size and mode
+  w              0 / 1 / null : REX.W, or VEX/EVEX/XOP.W.
+  w_skip_osz     true if written with XED's W0/W1 macros (W is an opcode-extension bit, not operand size).
+  vl             128 / 256 / 512 / null (XED VL=0/1/2).  null = not constrained (legacy, LIG scalars, and the
+                 rows with vl_fix_round).
+  vl_fix_round   128 / 512 for patterns using FIX_ROUND_LEN*(): L'L holds the rounding mode, length is forced.
+  mode           "any" | "16" | "32" | "64" | "not64", exactly as stated in the pattern.
+  modes          derived list of CPU modes the pattern can match in: from mode, with EASZ=3 -> [64] and
+                 EASZ=1 -> no 64.  Does NOT apply architectural rules XED leaves implicit (e.g. a REX2-required
+                 row with mode "any" still lists 16 and 32).
+  easz           effective address size: "any" | "16" | "32" | "64" | "not16".
+  osz_nts        operand-size nonterminals in pattern order: DF64 FORCE64 IMMUNE66 IGNORE66 REFINING66
+                 CR_WIDTH IMMUNE66_LOOP64 IMMUNE_REXW.
+  eosz           legacy space only (null elsewhere).  DERIVED: {"16": [...], "32": [...], "64": [...]} =
+                 effective operand sizes in bits reachable per CPU mode, from XED's OSZ_NONTERM rule, then the
+                 osz_nts applied in order, filtered by this record's mode/EASZ=3/osz66/w.  A mode that cannot
+                 match is omitted.  Meaningless for byte-size or fixed-size operands (see operand widths).
+                 Not computed for vex/evex/xop (for APX map 4, 66/W scale GPRv operands the usual way).
+
+VEX / EVEX payload
+  vvvv_1111      true: vvvv must be 1111b (XED NOVSR / NOEVSR).
+  evex_vprime_1  true: XED VEXDEST4=0, i.e. the EVEX.V' bit must be 1 (unused).
+  evex_b         0 / 1 : XED BCRC = EVEX.b.  For mod=reg, 1 selects the rounding/SAE row; memory rows usually
+                 leave it null and broadcast is an operand property (has_broadcast).
+  evex_aaa       required aaa value (XED MASK=n).  0 = no masking allowed.
+  evex_z         0 = z must be 0 (XED ZEROING=0).
+  evex_u         1 = XED UBIT=1 as stated (not on every row).
+  nd, nf         APX ND (EVEX.b position) and NF (P2 bit 2) as stated.
+  scc            0..15 for CCMPcc/CTESTcc rows.  On those rows (apx_nt = EVAPX_SCC_DFV) XED also writes
+                 NF=(scc>>2)&1 and MASK=scc&7; both just repeat the physical bits and are checked to agree.
+  apx_nt         "EVAPX" | "EVAPX_SCC_DFV" | null.  EVAPX rows: aaa must equal NF<<2 (enforced by the NT);
+                 evex_aaa is null on most of them, and where XED also writes MASK= (324 rows) it equals
+                 NF<<2 (checked).  nd/nf never appear outside rows with an apx_nt (checked).
+  evexr4_one, rex_bits   XED EVEXR4_ONE(); explicit REX*/REXB4/REXR4 bit constraints (13 records).
+  rex2           "optional" (legacy map 0/1, mode any or 64, nothing stated - derived the way XED's own
+                 read_xed_db.py does) | "forbidden" (NOREX2=1) | "required" (REX2=1) | "absent" (REX2=0
+                 only: PUSH/POP 50+r/58+r, a REX2 twin exists) | "n/a" (everything else).
+  rounding, sae  pattern has AVX512_ROUND() / SAE().
+  disp8_tuple, disp8_esize_bits   EVEX disp8*N tuple (NELEM_*) and element size (ESIZE_*).
+  has_mask_operand, has_zeroing, has_broadcast   derived from the operand list (MASK1()/MASKNOT0() operand;
+                 TXT=ZEROSTR; TXT=BCASTSTR).
+
+Immediate
+  imm            none | imm8 (UIMM8) | simm8 (SIMM8, sign-extended) | imm8_is4 (SE_IMM8: register in bits 7:4)
+                 | imm16 | imm32 | simmz (16/32/32 by EOSZ) | immv (16/32/64, MOV B8+r only)
+                 | imm16_imm8 (ENTER) | imm8_imm8 (EXTRQ/INSERTQ) | rel8 | relz (16/32 by EOSZ)
+                 | rel32 | abs64 (JMPABS) | moffs (MEMDISPv, size = address size) | farptr (offset z + 16-bit
+                 selector).  There is no separate "imm64" kind: it is immv with EOSZ 64.
+                 XBEGIN (C7 F8) is relz.  3DNow! rows are "none" (see amd3dnow).
+  imm_nts        the immediate nonterminals as written.
+  implicit_one   ONE(): an implicit constant-1 operand (shift/rotate D0/D1 forms), no immediate byte.
+
+Operands   ("operands": every operand XED lists, in XED order; n_explicit counts vis == "EXPL")
+  idx, raw       position, and the operand text.
+  name           REG0..REG8, MEM0, MEM1, IMM0, IMM1, RELBR, ABSBR, PTR, AGEN, BASE0/1, SEG0/1, INDEX, SCALE, BCAST.
+  kind           reg (via lookup NT) | reg_fixed (a named register) | mem | agen (LEA-style) | imm | relbr |
+                 absbr | farptr | memcomp (BASE/SEG/INDEX/SCALE of an implicit memory operand) | field (BCAST).
+  rw             XED access: r w rw cr cw rcw crw (c = conditional).
+  vis            EXPL | IMPL | SUPP | ECOND.  When not written, the default from XED's fields files is used.
+  width          XED width code (key of "widths"), or null when not written.
+  width_implied  only when width is null: the code XED's oc2-extras file gives for that NT / register.
+  xtype          element type if written, else null (XED then uses widths[width].xtype).
+  mods           TXT=ZEROSTR / TXT=BCASTSTR / TXT=ROUNDC / TXT=SAESTR / MULTISOURCEn / MULTIDESTn.
+  reg_nt         kind reg: lookup nonterminal, e.g. GPRv_R, XMM_B3, MASK1.
+  reg_src        kind reg, DERIVED from the NT name: modrm.reg | modrm.rm | vvvv | evex.aaa | imm8.high4 |
+                 opcode.low3 | fixed (OrAX, ArCX, rIP ...: implicit, sized by operand/address size).
+  reg            kind reg_fixed (and memcomp): register name without the XED_REG_ prefix.
+  value          literal right-hand side for other kinds.
+
+Classification (verbatim from XED)
+  extension, isa_set (= extension when no ISA_SET line), category, cpl, attributes (sorted list), flags,
+  exceptions, real_opcode, uname, version, disasm, disasm_intel, disasm_attsv, comment.
+  enc_delete     pattern carries ENCDELETE (XED's encoder never emits it; the decoder still accepts it).
+  feature        XED CPU-model switches that select between rows sharing an encoding, e.g. {"LZCNT": 1}:
+                 CET CLDEMOTE IBHF LZCNT TZCNT MPXMODE MODEP5 MODE_SHORT_UD0 P4 PREFETCHIT PREFETCHRST WBNOINVD
+                 (79 records).  Two rows that differ only here (BSR/LZCNT, NOP/ENDBR64, NOP/PAUSE) overlap
+                 unless the consumer fixes the switch.
+
+Simplifications and limits
+--------------------------
+ 1. One record per PATTERN line; nothing is merged or folded (mod, VL, W, condition codes are separate rows).
+ 2. Nonterminals are recorded by name, not expanded.  What register an NT yields for given bits, which
+    encodings an NT rejects (GPR64_B_NORSP, MASKNOT0, ZMM_B3_ALIGN2 ...), ModRM/SIB/disp8 decoding and the
+    prefix rules live in XED's dec-patterns files and are NOT in this dataset.
+ 3. eosz, modes, pp, rex2 "optional"/"n/a", reg_src, has_* are derived by this tool, not stated by XED.
+ 4. XED's generated iforms and its implicit-operand additions (e.g. the flags register added for FLAGS) are
+    not reproduced.
+ 5. Mode-validity that XED enforces in its prefix/spine NTs rather than in patterns (EVEX in 16-bit mode,
+    VEX with LOCK/66/REX, EVEX reserved bits, 15-byte limit ...) is not here.
+ 6. No two records have identical values in every constraint field (measured), but rows are not proven
+    pairwise disjoint: overlap resolution in XED depends on its graph builder (more specific pattern wins).
+ 7. The NASM check covers 112 encodings, a sample; it is not a proof for the other records.

@@ -1,0 +1,16 @@
+   same mnemonic and opcode byte, map or pp differs                       rows    2 patterns     8
+   twins needing a second W policy: 142; twins whose VL set differs: 285
+twin rows: 368; every VEX pattern has an operand-identical EVEX pattern (mask and broadcast aside): 103 rows
+  ... and the W constraint is the same on both sides: 70 rows (840 bytes at 12 B/row)
+pattern-level: {'pattern equal': 651}
+   differs: register class                           171
+   differs: width code vv/qq                         123
+   differs: width code vv/dq                         121
+   differs: width code q/d                           84
+   differs: width code dq/q                          74
+   differs: width code dq/d                          56
+   differs: width code d/q                           50
+   differs: width code wrd/w                         6
+   differs: width code dq/w                          4
+   differs: width code vv/q                          2
+   differs: width code dq/b                          2

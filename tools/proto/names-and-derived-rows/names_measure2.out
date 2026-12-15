@@ -1,0 +1,57 @@
+names (ids incl INVALID): 1986  chars: 15457  alphabet: 34
+
+
+     same with u16 offset + u8 length: 17536
+
+      with u8 per-name delta instead of length prefix-sum: +1986 = 13623
+      with u8 per-name delta instead of length prefix-sum: +1986 = 13504
+      with u8 per-name delta instead of length prefix-sum: +1986 = 14286
+K4 clamp7 flags0 w6 L2: chars 10113 codes 7964; lens 993 + base 994 + extra 0 + blob 5973 + tok 128 = 8088 ; max codes/name 15
+K4 clamp7 flags0 w6 L4: chars 10113 codes 7741; lens 993 + base 994 + extra 0 + blob 5806 + tok 256 = 8049 ; max codes/name 15
+K4 clamp7 flags0 w7 L2: chars 10113 codes 6782; lens 993 + base 994 + extra 0 + blob 5935 + tok 256 = 8178 ; max codes/name 15
+K4 clamp7 flags0 w7 L4: chars 10113 codes 6356; lens 993 + base 994 + extra 0 + blob 5562 + tok 512 = 8061 ; max codes/name 15
+K4 clamp7 flags0 w8 L2: chars 10113 codes 6057; lens 993 + base 994 + extra 0 + blob 6057 + tok 512 = 8556 ; max codes/name 10
+K4 clamp7 flags0 w8 L4: chars 10113 codes 5288; lens 993 + base 994 + extra 0 + blob 5288 + tok 1024 = 8299 ; max codes/name 10
+K4 clamp7 flags1 w6 L2: chars 9732 codes 7748; lens 993 + base 994 + extra 497 + blob 5811 + tok 128 = 8423 ; max codes/name 15
+K4 clamp7 flags1 w6 L4: chars 9732 codes 7428; lens 993 + base 994 + extra 497 + blob 5571 + tok 256 = 8311 ; max codes/name 16
+K4 clamp7 flags1 w7 L2: chars 9732 codes 6602; lens 993 + base 994 + extra 497 + blob 5777 + tok 256 = 8517 ; max codes/name 13
+K4 clamp7 flags1 w7 L4: chars 9732 codes 6136; lens 993 + base 994 + extra 497 + blob 5369 + tok 512 = 8365 ; max codes/name 14
+K4 clamp7 flags1 w8 L2: chars 9732 codes 5844; lens 993 + base 994 + extra 497 + blob 5844 + tok 512 = 8840 ; max codes/name 10
+K4 clamp7 flags1 w8 L4: chars 9732 codes 5117; lens 993 + base 994 + extra 497 + blob 5117 + tok 1024 = 8625 ; max codes/name 9
+K4 clamp15 flags0 w6 L2: chars 9798 codes 7759; lens 993 + base 994 + extra 249 + blob 5820 + tok 128 = 8184 ; max codes/name 15
+K4 clamp15 flags0 w6 L4: chars 9798 codes 7476; lens 993 + base 994 + extra 249 + blob 5607 + tok 256 = 8099 ; max codes/name 15
+K4 clamp15 flags0 w7 L2: chars 9798 codes 6622; lens 993 + base 994 + extra 249 + blob 5795 + tok 256 = 8287 ; max codes/name 15
+K4 clamp15 flags0 w7 L4: chars 9798 codes 6203; lens 993 + base 994 + extra 249 + blob 5428 + tok 512 = 8176 ; max codes/name 15
+K4 clamp15 flags0 w8 L2: chars 9798 codes 5876; lens 993 + base 994 + extra 249 + blob 5876 + tok 512 = 8624 ; max codes/name 10
+K4 clamp15 flags0 w8 L4: chars 9798 codes 5115; lens 993 + base 994 + extra 249 + blob 5115 + tok 1024 = 8375 ; max codes/name 10
+K4 clamp15 flags1 w6 L2: chars 9346 codes 7351; lens 993 + base 994 + extra 746 + blob 5514 + tok 128 = 8375 ; max codes/name 15
+K4 clamp15 flags1 w6 L4: chars 9346 codes 7111; lens 993 + base 994 + extra 746 + blob 5334 + tok 256 = 8323 ; max codes/name 16
+K4 clamp15 flags1 w7 L2: chars 9346 codes 6310; lens 993 + base 994 + extra 746 + blob 5522 + tok 256 = 8511 ; max codes/name 14
+K4 clamp15 flags1 w7 L4: chars 9346 codes 5919; lens 993 + base 994 + extra 746 + blob 5180 + tok 512 = 8425 ; max codes/name 14
+K4 clamp15 flags1 w8 L2: chars 9346 codes 5598; lens 993 + base 994 + extra 746 + blob 5598 + tok 512 = 8843 ; max codes/name 10
+K4 clamp15 flags1 w8 L4: chars 9346 codes 4899; lens 993 + base 994 + extra 746 + blob 4899 + tok 1024 = 8656 ; max codes/name 9
+K8 clamp7 flags0 w6 L2: chars 10766 codes 8521; lens 993 + base 498 + extra 0 + blob 6391 + tok 128 = 8010 ; max codes/name 15
+K8 clamp7 flags0 w6 L4: chars 10766 codes 8329; lens 993 + base 498 + extra 0 + blob 6247 + tok 256 = 7994 ; max codes/name 15
+K8 clamp7 flags0 w7 L2: chars 10766 codes 7232; lens 993 + base 498 + extra 0 + blob 6328 + tok 256 = 8075 ; max codes/name 15
+K8 clamp7 flags0 w7 L4: chars 10766 codes 6753; lens 993 + base 498 + extra 0 + blob 5909 + tok 512 = 7912 ; max codes/name 15
+K8 clamp7 flags0 w8 L2: chars 10766 codes 6413; lens 993 + base 498 + extra 0 + blob 6413 + tok 512 = 8416 ; max codes/name 11
+K8 clamp7 flags0 w8 L4: chars 10766 codes 5514; lens 993 + base 498 + extra 0 + blob 5514 + tok 1024 = 8029 ; max codes/name 10
+K8 clamp7 flags1 w6 L2: chars 10179 codes 8093; lens 993 + base 498 + extra 249 + blob 6070 + tok 128 = 7938 ; max codes/name 15
+K8 clamp7 flags1 w6 L4: chars 10179 codes 7895; lens 993 + base 498 + extra 249 + blob 5922 + tok 256 = 7918 ; max codes/name 15
+K8 clamp7 flags1 w7 L2: chars 10179 codes 6860; lens 993 + base 498 + extra 249 + blob 6003 + tok 256 = 7999 ; max codes/name 15
+K8 clamp7 flags1 w7 L4: chars 10179 codes 6463; lens 993 + base 498 + extra 249 + blob 5656 + tok 512 = 7908 ; max codes/name 15
+K8 clamp7 flags1 w8 L2: chars 10179 codes 6106; lens 993 + base 498 + extra 249 + blob 6106 + tok 512 = 8358 ; max codes/name 11
+K8 clamp7 flags1 w8 L4: chars 10179 codes 5353; lens 993 + base 498 + extra 249 + blob 5353 + tok 1024 = 8117 ; max codes/name 10
+K8 clamp15 flags0 w6 L2: chars 10675 codes 8467; lens 993 + base 498 + extra 125 + blob 6351 + tok 128 = 8095 ; max codes/name 15
+K8 clamp15 flags0 w6 L4: chars 10675 codes 8266; lens 993 + base 498 + extra 125 + blob 6200 + tok 256 = 8072 ; max codes/name 15
+K8 clamp15 flags0 w7 L2: chars 10675 codes 7172; lens 993 + base 498 + extra 125 + blob 6276 + tok 256 = 8148 ; max codes/name 15
+K8 clamp15 flags0 w7 L4: chars 10675 codes 6699; lens 993 + base 498 + extra 125 + blob 5862 + tok 512 = 7990 ; max codes/name 15
+K8 clamp15 flags0 w8 L2: chars 10675 codes 6363; lens 993 + base 498 + extra 125 + blob 6363 + tok 512 = 8491 ; max codes/name 11
+K8 clamp15 flags0 w8 L4: chars 10675 codes 5475; lens 993 + base 498 + extra 125 + blob 5475 + tok 1024 = 8115 ; max codes/name 10
+K8 clamp15 flags1 w6 L2: chars 10011 codes 7989; lens 993 + base 498 + extra 374 + blob 5992 + tok 128 = 7985 ; max codes/name 15
+K8 clamp15 flags1 w6 L4: chars 10011 codes 7754; lens 993 + base 498 + extra 374 + blob 5816 + tok 256 = 7937 ; max codes/name 15
+K8 clamp15 flags1 w7 L2: chars 10011 codes 6766; lens 993 + base 498 + extra 374 + blob 5921 + tok 256 = 8042 ; max codes/name 15
+K8 clamp15 flags1 w7 L4: chars 10011 codes 6360; lens 993 + base 498 + extra 374 + blob 5565 + tok 512 = 7942 ; max codes/name 15
+K8 clamp15 flags1 w8 L2: chars 10011 codes 5985; lens 993 + base 498 + extra 374 + blob 5985 + tok 512 = 8362 ; max codes/name 11
+K8 clamp15 flags1 w8 L4: chars 10011 codes 5264; lens 993 + base 498 + extra 374 + blob 5264 + tok 1024 = 8153 ; max codes/name 10
+best [(7908, 8, 7, 1, 7, 4, 15), (7912, 8, 7, 0, 7, 4, 15), (7918, 8, 7, 1, 6, 4, 15), (7937, 8, 15, 1, 6, 4, 15), (7938, 8, 7, 1, 6, 2, 15), (7942, 8, 15, 1, 7, 4, 15)]

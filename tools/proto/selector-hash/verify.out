@@ -1,0 +1,23 @@
+verify: 11.2s
+  A row matches                                              323342
+  B no row, key invalid -> error                             5420374
+  C in single-row cells                                      2012774
+  C no row, key valid -> key row (left to the row checks)    13860996
+  cells                                                      1563
+  cells digit                                                46
+  cells multi                                                730
+  cells one                                                  787
+  keys                                                       11885
+  keys valid                                                 9975
+  states                                                     19604712
+  states digit                                               2918400
+  states multi                                               14628960
+  states one                                                 2057352
+  states using the second probe                              16428
+mismatches:
+  A wrong row                                                0
+  B not error                                                0
+  C not the key row                                          0
+  key does not determine the row                             0
+  two rows match one state                                   0
+exported for C: 3950568 probe cases (cases.bin), 793928 filter-word cases (fwcases.bin)

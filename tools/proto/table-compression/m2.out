@@ -1,0 +1,152 @@
+patterns 11243 rows 3053
+
+==== rows.py checks ====
+rows whose patterns differ in explicit-operand count (after dropping the ND=1 NDD destination): 0 []
+rows where two patterns with identical (mode,66,W,VL,mod,b,ND,NF,rep,lock,feature,easz,rex2) give different operand lists: 0 []
+(space,map,opcode,mnemonic) keys split into >1 row: 247 groups, 295 extra rows; by differing key parts: [(('opsig',), 93, 95), (('ppkey', 'opsig'), 83, 89), (('ppkey',), 39, 47), (('reg',), 22, 30), (('reg', 'opsig'), 4, 4), (('imm', 'opsig'), 3, 3), (('ppkey', 'reg', 'reg_range'), 1, 8), (('ppkey', 'reg', 'rm'), 1, 18), (('ppkey', 'srm_fixed'), 1, 1)]
+legacy groups split ONLY by a 66/no66/any pp key (66 acting as operand size, a fold PLAN 6 implies): 31 groups, 37 extra rows; e.g. FLDENV/0/D9 FNSTENV/0/D9 FRSTOR/0/DD FNSAVE/0/DD PSRLW/1/71 PSRAW/1/71 PSLLW/1/71 PSRLD/1/72 PSRAD/1/72 PSLLD/1/72 PSRLQ/1/73 PSLLQ/1/73 PUSHA/0/60 PUSHAD/0/60
+
+==== (2) rows per cell ====
+  /digit only (reg selects)    46
+  more filters                 730
+  one row                      787
+  total populated cells 1563
+distinct rows per cell histogram [(1, 787), (2, 499), (3, 67), (4, 124), (5, 12), (6, 26), (7, 6), (8, 28), (9, 1), (10, 1), (13, 1), (14, 1), (15, 3), (16, 2), (17, 1), (24, 1), (29, 1), (41, 1), (74, 1)]
+"more filters" cells: field varies between rows of the cell (count of cells): [('pp', 443), ('w', 382), ('mode', 116), ('rex2', 82), ('vl', 76), ('evex_b', 64), ('mod', 63), ('evex_z', 36), ('reg', 23), ('nf', 19), ('nd', 18), ('evex_aaa', 15), ('feature', 12), ('rm', 10), ('easz', 4), ('lock', 1)]
+worst 20 cells:
+   legacy map 1  01  rows 74  vary pp,mod,reg,rm,mode,rex2,easz  e.g. CLAC CLGI CLUI CLZERO ENCLS ENCLU
+   legacy map 0  D9  rows 41  vary pp,mod,reg,rm,w,mode,rex2  e.g. F2XM1 FABS FCHS FCOS FDECSTP FINCSTP
+   legacy map 1  AE  rows 29  vary pp,mod,reg,w,mode,rex2  e.g. CLFLUSH CLFLUSHOPT CLRSSBSY CLWB FXRSTOR FXRSTOR64
+   legacy map 1  1E  rows 24  vary pp,mod,reg,rm,w,mode,feature  e.g. ENDBR32 ENDBR64 IBHF NOP RDSSPD RDSSPQ
+   legacy map 0  DB  rows 17  vary mod,reg,rm  e.g. FCMOVNB FCMOVNBE FCMOVNE FCMOVNU FCOMI FDISI8087_NOP
+   legacy map 0  DE  rows 16  vary mod,reg,rm  e.g. FADDP FCOMP FCOMPP FDIVP FDIVRP FIADD
+   legacy map 1  C7  rows 16  vary pp,mod,reg,w,mode,rex2,lock  e.g. CMPXCHG16B CMPXCHG8B RDPID RDRAND RDSEED SENDUIPI
+   legacy map 0  DD  rows 15  vary pp,mod,reg,w,mode,rex2  e.g. FFREE FISTTP FLD FNSAVE FNSTSW FRSTOR
+   legacy map 0  DF  rows 15  vary mod,reg,rm  e.g. FBLD FBSTP FCOMIP FFREEP FILD FIST
+   legacy map 1  18  rows 15  vary mod,reg,feature  e.g. NOP PREFETCHIT0 PREFETCHIT1 PREFETCHNTA PREFETCHRST2 PREFETCHT0
+   legacy map 0  DC  rows 14  vary mod,reg  e.g. FADD FCOM FCOMP FDIV FDIVR FMUL
+   legacy map 0  DA  rows 13  vary mod,reg,rm  e.g. FCMOVB FCMOVBE FCMOVE FCMOVU FIADD FICOM
+   legacy map 1  1C  rows 10  vary pp,mod,reg,feature  e.g. CLDEMOTE NOP
+   legacy map 1  0D  rows  9  vary mod,reg  e.g. NOP PREFETCHW PREFETCHWT1 PREFETCH_EXCLUSIVE PREFETCH_RESERVED
+   evex   map 1  72  rows  8  vary reg,w  e.g. VPROLD VPROLQ VPRORD VPRORQ VPSLLD VPSRAD
+   evex   map 2  C6  rows  8  vary reg,w  e.g. VGATHERPF0DPD VGATHERPF0DPS VGATHERPF1DPD VGATHERPF1DPS VSCATTERPF0DPD VSCATTERPF0DPS
+   evex   map 2  C7  rows  8  vary reg,w  e.g. VGATHERPF0QPD VGATHERPF0QPS VGATHERPF1QPD VGATHERPF1QPS VSCATTERPF0QPD VSCATTERPF0QPS
+   legacy map 1  1B  rows  8  vary pp,mod,mode,rex2,feature,easz  e.g. BNDCN BNDMK BNDMOV BNDSTX NOP
+   legacy map 0  9C  rows  7  vary pp,w,mode,rex2  e.g. PUSHF PUSHFD PUSHFQ
+   legacy map 0  9D  rows  7  vary pp,w,mode,rex2  e.g. POPF POPFD POPFQ
+selector model (tc_model.Tree over rows.py rows): nodes 1046 entries 4692 ambiguous 10
+cell selector depth histogram [(0, 787), (1, 619), (2, 146), (3, 9), (4, 1), (5, 1)]
+
+==== (1) root[] ====
+root rows needed 20 l0:244 l1:237 l2:73 l3:28 l15:24 v1:126 v2:149 v3:69 v5:1 v7:2 e1:109 e2:186 e3:64 e4:86 e5:51 e6:50 e7:2 x8:26 x9:34 x10:2
+populated cells 1563 of 5120 ; distinct root values 1331 max leaf id 1241 nodes 1046
+baseline u16 x 256 x 20 rows = 10240 bytes
+block  4: 465 distinct of 1280; idx u16 2560 + data 3720 = 6280 B | overlapped pool 1777 entries, u16 offsets: 6114 B
+          index: blk = rb4[row*64 + (op>>2)]; v = rd4[(blk<<2) + (op&3)]  (or rd[off + (op&3)] for the pool)
+block  8: 288 distinct of 640; idx u16 1280 + data 4608 = 5888 B | overlapped pool 2152 entries, u16 offsets: 5584 B
+          index: blk = rb8[row*32 + (op>>3)]; v = rd8[(blk<<3) + (op&7)]  (or rd[off + (op&7)] for the pool)
+block 16: 177 distinct of 320; idx u8 320 + data 5664 = 5984 B | overlapped pool 2615 entries, u16 offsets: 5870 B
+          index: blk = rb16[row*16 + (op>>4)]; v = rd16[(blk<<4) + (op&15)]  (or rd[off + (op&15)] for the pool)
+block 32: 107 distinct of 160; idx u8 160 + data 6848 = 7008 B | overlapped pool 3142 entries, u16 offsets: 6604 B
+          index: blk = rb32[row*8 + (op>>5)]; v = rd32[(blk<<5) + (op&31)]  (or rd[off + (op&31)] for the pool)
+comb: 2674 slots (densest-first 2674, in order 2763); fill 58.5%
+   u16 value + u8 check + u16 disp/row: 8062 B ; value and 5-bit check packed in u32? no: 16+5 bits -> u16+u8 is the byte form
+   bit-packed comb entry (12 value bits + 5 check bits = 17): 5686 B + disp 40
+   index: i = cd[row] + op; v = cv[i]; v = (cc[i] == row) ? v : 0
+comb without check (empty cells must hit 0, equal values may share): 4726 slots x 2 = 9452 B + disp 40
+
+==== (5) lt shape ====
+legacy map 0: 244 cells, 16 distinct shapes, majority M0, 182 cells differ from it (not expected uniform)
+legacy map 1: 237 cells, 6 distinct shapes, majority M0, 58 cells differ from it (not expected uniform)
+legacy map 2: 73 cells, majority shape M0, UNIFORM; exceptions: 
+legacy map 3: 28 cells, majority shape M1, UNIFORM; exceptions: 
+legacy map 15: 24 cells, majority shape M+3dnow, UNIFORM; exceptions: 
+vex map 1: 126 cells, majority shape M0, 9 exception cells; exceptions: 70[M1: VPSHUFD VPSHUFHW VPSHUFLW] 71[M1: VPSLLW VPSRAW VPSRLW] 72[M1: VPSLLD VPSRAD VPSRLD] 73[M1: VPSLLDQ VPSLLQ VPSRLDQ VPSRLQ] 77[-0: VZEROALL VZEROUPPER] C2[M1: VCMPPD VCMPPS VCMPSD VCMPSS] C4[M1: VPINSRW] C5[M1: VPEXTRW] C6[M1: VSHUFPD VSHUFPS]
+vex map 2: 149 cells, majority shape M0, UNIFORM; exceptions: 
+vex map 3: 69 cells, majority shape M1, UNIFORM; exceptions: 
+vex map 5: 1 cells, majority shape M0, UNIFORM; exceptions: 
+vex map 7: 2 cells, majority shape M12, UNIFORM; exceptions: 
+evex map 1: 109 cells, majority shape M0, 8 exception cells; exceptions: 70[M1: VPSHUFD VPSHUFHW VPSHUFLW] 71[M1: VPSLLW VPSRAW VPSRLW] 72[M1: VPROLD VPROLQ VPRORD VPRORQ VPSLLD VPSRAD VPSRAQ VPSRLD] 73[M1: VPSLLDQ VPSLLQ VPSRLDQ VPSRLQ] C2[M1: VCMPPD VCMPPS VCMPSD VCMPSS] C4[M1: VPINSRW] C5[M1: VPEXTRW_C5] C6[M1: VSHUFPD VSHUFPS]
+evex map 2: 186 cells, majority shape M0, UNIFORM; exceptions: 
+evex map 3: 64 cells, majority shape M1, UNIFORM; exceptions: 
+evex map 4: 86 cells, majority shape M0, 11 exception cells; exceptions: 24[M1: SHLD] 2C[M1: SHRD] 69[M3: IMUL] 6B[M1: IMUL] 80[M1: ADC ADD AND CCMPcc OR SBB SUB XOR] 81[M3: ADC ADD AND CCMPcc OR SBB SUB XOR] 83[M1: ADC ADD AND CCMPcc OR SBB SUB XOR] C0[M1: RCL RCR ROL ROR SAR SHL SHR] C1[M1: RCL RCR ROL ROR SAR SHL SHR] F6[M0/M1: CTESTcc DIV IDIV IMUL MUL NEG NOT] F7[M0/M3: CTESTcc DIV IDIV IMUL MUL NEG NOT]
+evex map 5: 51 cells, majority shape M0, UNIFORM; exceptions: 
+evex map 6: 50 cells, majority shape M0, UNIFORM; exceptions: 
+evex map 7: 2 cells, majority shape M12, UNIFORM; exceptions: 
+xop map 8: 26 cells, majority shape M1, UNIFORM; exceptions: 
+xop map 9: 34 cells, majority shape M0, UNIFORM; exceptions: 
+xop map 10: 2 cells, majority shape M12, UNIFORM; exceptions: 
+cells where rows disagree on shape within one mode group:
+   legacy map 0 A1 mode 64: -11=JMPABS; -7=MOV
+   legacy map 0 C7 mode 16/32: M3=MOV/0; M9=XBEGIN/7
+   legacy map 0 C7 mode 64: M3=MOV/0; M9=XBEGIN/7
+   legacy map 0 F6 mode 16/32: M0=DIV/6,IDIV/7,IMUL/5,MUL/4,NEG/3,NOT/2; M1=TEST/0,TEST/1
+   legacy map 0 F6 mode 64: M0=DIV/6,IDIV/7,IMUL/5,MUL/4,NEG/3,NOT/2; M1=TEST/0,TEST/1
+   legacy map 0 F7 mode 16/32: M0=DIV/6,IDIV/7,IMUL/5,MUL/4,NEG/3,NOT/2; M3=TEST/0,TEST/1
+   legacy map 0 F7 mode 64: M0=DIV/6,IDIV/7,IMUL/5,MUL/4,NEG/3,NOT/2; M3=TEST/0,TEST/1
+   legacy map 1 78 mode 16/32: M0=VMREAD; M10=EXTRQ/0,INSERTQ
+   legacy map 1 78 mode 64: M0=VMREAD; M10=EXTRQ/0,INSERTQ
+   legacy map 1 FF mode 16/32: -0=UD0; M0=UD0
+   legacy map 1 FF mode 64: -0=UD0; M0=UD0
+   evex map 4 F6 mode 64: M0=DIV/6,IDIV/7,IMUL/5,MUL/4,NEG/3,NOT/2; M1=CTESTcc/0,CTESTcc/1
+   evex map 4 F7 mode 64: M0=DIV/6,IDIV/7,IMUL/5,MUL/4,NEG/3,NOT/2; M3=CTESTcc/0,CTESTcc/1
+  count 13
+legacy map 0: cells with a form in only one of 16/32 vs 64: 38 06 07 0E 16 17 1E 1F 27 2F 37 3F 40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 60 61 62 82 9A C4 C5 CE D4 D5 EA
+legacy map 0: cells populated in both with different shape sets: 3 A1[-7|-11/-7] E8[-9|-12] E9[-9|-12]
+legacy map 1: cells with a form in only one of 16/32 vs 64: 0 
+legacy map 1: cells populated in both with different shape sets: 16 80[-9|-12] 81[-9|-12] 82[-9|-12] 83[-9|-12] 84[-9|-12] 85[-9|-12] 86[-9|-12] 87[-9|-12] 88[-9|-12] 89[-9|-12] 8A[-9|-12] 8B[-9|-12] 8C[-9|-12] 8D[-9|-12] 8E[-9|-12] 8F[-9|-12]
+
+==== (3) dsc ====
+distinct mnemonic ids in rows (cc families count 1): 1895 ; +15 per family 1985
+  field cc      distinct   2  -> 1 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field osz     distinct  13  -> 4 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field evk     distinct   6  -> 3 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field d8      distinct  35  -> 6 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field rel     distinct   2  -> 1 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field vsib    distinct   2  -> 1 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field modign  distinct   2  -> 1 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field rmign   distinct   2  -> 1 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+  field is4     distinct   2  -> 1 bits (plan: cc 1, osz 3, evk 3, d8 5, others 1)
+distinct dsc words with mnemonic 2399 of 3053 rows; without mnemonic 65
+attribute part needs 19 bits as separate fields, 7 bits as a pool index
+
+==== (4) aux ====
+exact (width-code set + reg class per slot): templates 753, slots total 2065 (avg 2.74, max 5), distinct slot words 455 (9 bits), empty template rows 277
+   pool: no merge 2065 slots (2818 with count header); overlap-merged 2029 (2818 with header)  -> u16 bytes 4058 / 5636
+loose (one width code per slot): templates 377, slots total 918 (avg 2.44, max 5), distinct slot words 209 (8 bits), empty template rows 277
+   pool: no merge 918 slots (1295 with count header); overlap-merged 890 (1295 with header)  -> u16 bytes 1780 / 2590
+attr records: minimal 987, full 1356 ; distinct flag-record values 132
+   minimal = isa_set, category, cpl, flags, (pp, lock, rep) acceptance set, modes, rex2, EVEX caps (mask, zeroing, bcast, RC, SAE, ND/NF set, VL set, W set)
+   full    = minimal + XED attributes list + exception class + extension + implicit-operand list
+(template exact, attr min) distinct pairs 1641
+(template exact, attr full) distinct pairs 1836
+(template loose, attr min) distinct pairs 1501
+(template loose, attr full) distinct pairs 1735
+
+==== numbers for the layout ====
+N rows 3053 (+8 error rows = 3061)
+aux (tpl exact, attr min): 4/row 12244 ; u16 pair idx 6122 + pair u32 6564 = 12686 ; 11-bit idx 4212 + pairs 6564 = 10776 ; pair packed (11+10 bits) 4311
+aux (tpl exact, attr full): 4/row 12244 ; u16 pair idx 6122 + pair u32 7344 = 13466 ; 11-bit idx 4212 + pairs 7344 = 11556 ; pair packed (11+11 bits) 5052
+aux (tpl loose, attr min): 4/row 12244 ; u16 pair idx 6122 + pair u32 6004 = 12126 ; 11-bit idx 4212 + pairs 6004 = 10216 ; pair packed (10+10 bits) 3756
+aux (tpl loose, attr full): 4/row 12244 ; u16 pair idx 6122 + pair u32 6940 = 13062 ; 11-bit idx 4212 + pairs 6940 = 11152 ; pair packed (10+11 bits) 4558
+dsc: u32/row 12244 ; mnemonic u16 + u8 class? classes 65 -> 7 bits ; packed (11+7 bits)/row 6891 + pool 65 x 4
+sel entries 4692 (u16) ; root rows 20
+
+==== layout inputs ====
+legacy map-0 rows split only by pp (66 as operand size): 22 groups, 28 extra rows: FLDENV/D9 FNSTENV/D9 FRSTOR/DD FNSAVE/DD NOP/90 PUSHA/60 PUSHAD/60 POPA/61 POPAD/61 BOUND/62 CBW/98 CWDE/98 CWD/99 CDQ/99 PUSHFD/9C PUSHFQ/9C POPFD/9D POPFQ/9D IRET/CF IRETD/CF LOOPNE/E0 LOOPE/E1
+distinct single (disp8 tuple, esize) values 33 ; distinct tuple names 14 ; per-row sets 35
+distinct osz_nts tuples (single pattern) 11 ; per-row sets 13
+distinct implicit-operand sets (non-EXPL operands, per row) 228
+distinct (dsc class, template loose, attr min) = 1531 -> 11 bits
+distinct (dsc class, template loose, attr full) = 1745 -> 11 bits
+distinct (dsc class, template exact, attr min) = 1645 -> 11 bits
+distinct (dsc class, template exact, attr full) = 1836 -> 11 bits
+distinct whole rows (mnemonic, dsc class, loose tpl, min attr) 2979 of 3053
+lt alias vex map 1 onto map0-64: 126 populated cells, 76 disagree 58 54 55 C2 E6 5B 5A 2D 2C 5E 77 7C 7D 5F 5D 6E 7E D6 6F 7F EB EF 70 6B F1 71 72 73 E1 E2 FC FD EC ED E0 E3 74 75 76 E4 E5 F4 F6 E8 E9 F8 F9 FA FB 68 69 6A 6D 6C 53 52 51 15 5C 59 56 EE F5 14 57 50 D7 F7 AE E7 90 91 92 93 98 99, 27 where the reference row has no form 2F F0 16 67 F2 F3 D4 64 65 66 D5 60 61 62 EA 2E 17 C5 C4 42 41 44 45 4B 46 47 4A
+lt alias vex map 1 onto map1: 126 populated cells, 0 disagree , 0 where the reference row has no form 
+lt alias evex map 1 onto map0-64: 109 populated cells, 69 disagree 58 C2 E6 5B 5A 79 2D 78 2C 7A 7B 5E 5F 5D 6E 7E D6 6F 7F E7 59 76 F4 EB 72 70 73 E2 FA FB 6A 6D 6C EF 51 5C 15 14 55 54 56 6B FC EC ED FD E0 E3 74 75 F5 EE E4 E5 F6 71 F1 E1 F8 E8 E9 F9 68 69 57 90 92 93 91, 18 where the reference row has no form 2F 16 17 D4 66 F2 F3 62 2E 67 64 65 C5 C4 EA D5 60 61
+lt alias evex map 1 onto map1: 109 populated cells, 1 disagree 78, 2 where the reference row has no form 7A 7B
+lt alias evex map 4 onto map0-64: 86 populated cells, 11 disagree F1 F8 AF F5 F9 24 A5 2C AD F4 FC, 22 where the reference row has no form 66 42 46 4C 4E 43 47 4D 4F 41 4B 49 45 40 4A 48 44 F0 F2 60 61 65
+lt alias evex map 4 onto map1: 86 populated cells, 24 disagree 83 80 81 84 85 F6 F7 FF 69 6B 8B 8A 08 09 0B 8F 88 C0 C1 2C 30 31 32 33, 6 where the reference row has no form 38 39 3A 3B 0A 24
+vex map1 vs evex map1 shared row: disagreements []
+distinct shapes in legacy map 0/1 rows 17: ['-0', '-1', '-11', '-12', '-2', '-3', '-4', '-5', '-6', '-7', '-8', '-9', 'M0', 'M1', 'M10', 'M3', 'M9']

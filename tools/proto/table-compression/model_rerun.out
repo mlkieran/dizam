@@ -1,0 +1,18 @@
+patterns 11243
+leave-one-out: row count if one fold is NOT applied
+  no folds at all                  11241
+  all folds except lockrep         3289
+  all folds except cc              3446
+  all folds except mod             5254
+  all folds except vl              4905
+  all folds except wosz            8742
+  all folds except ndnf            3496
+  all folds except brc             3833
+rows 3101 conflict props 0
+rows per space {'legacy': 1154, 'vex': 708, 'xop': 85, 'evex': 1154}
+rows per (space,map) [(('evex', 1), 244), (('evex', 2), 379), (('evex', 3), 128), (('evex', 4), 175), (('evex', 5), 148), (('evex', 6), 76), (('evex', 7), 4), (('legacy', 0), 435), (('legacy', 1), 552), (('legacy', 2), 109), (('legacy', 3), 34), (('legacy', 15), 24), (('vex', 1), 325), (('vex', 2), 270), (('vex', 3), 105), (('vex', 5), 4), (('vex', 7), 4), (('xop', 8), 28), (('xop', 9), 54), (('xop', 10), 3)]
+distinct mnemonics after fold 1895 cc-folded rows 23
+populated cells 1563 root rows 20
+selector nodes 1108 entries 4964 ambiguous (specificity) leaves 0
+node kinds [('pp', 441), ('W', 320), ('LL', 124), ('mod3', 56), ('reg', 54), ('osz', 46), ('modreg', 13), ('rm', 12), ('feat:MPXMODE', 10), ('mode', 6), ('k11', 5), ('k10', 4), ('feat:CET', 3), ('feat:MODEP5', 2), ('feat:PREFETCHIT', 2), ('W_LL', 1), ('feat:P4', 1), ('asz', 1), ('feat:WBNOINVD', 1), ('feat:PREFETCHRST', 1), ('feat:CLDEMOTE', 1), ('feat:IBHF', 1), ('feat:TZCNT', 1), ('feat:LZCNT', 1), ('feat:MODE_SHORT_UD0', 1)]
+cell depth histogram [(0, 723), (1, 695), (2, 139), (3, 5), (6, 1)]
