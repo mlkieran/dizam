@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""dizam table generator, front half (PLAN.md section 6, stages 1 to 6).
+"""dizam table generator (PLAN.md section 6): stages 1 to 9, decode side.
 
-    python -I tools/dz_gen.py --xed <XED checkout> --out build/
+    python -I tools/dz_gen.py --xed <XED checkout> --out build/ [--header dizam.h]
 
 reads Intel XED's datafiles (stage 1, dz_xed.py), builds the row model
-(stages 2 to 6, dz_rows.py) and writes into the output directory:
+(stages 2 to 6, dz_rows.py), builds and verifies the decode-side tables
+(stages 7 and 8, dz_sel.py) and emits them as C (stage 9, dz_tabs.py).
+Written into the output directory:
 
     rows.json      the row table with every field (schema below)
-    coverage.tsv   one line per XED pattern: its row, or "dropped" + reason
+    coverage.tsv   one line per pattern: its row, or "dropped" + reason
     shapes.tsv     one line per (cell, mode): length shape and its kind
-    report.txt     counts, proofs, refused folds, shape exceptions, timing
+    dz_tables.h    the generated region of dizam.h
+    tables.json    the same arrays and the generator's metadata
+    report.txt     counts, proofs, table sizes, refused folds, timing
     xed_patterns.json   the stage-1 cache
 
-The exit status is 0 only when every proof and assertion holds.  Stages 7 to
-9 (selector, C tables, splice into dizam.h) are not part of this tool yet.
+``--header FILE`` also splices the tables between ``/* DZ_TABLES_BEGIN */``
+and ``/* DZ_TABLES_END */`` of FILE (only when every assertion holds).
+The exit status is 0 only when every proof and assertion of every stage
+holds.  The encoder-side tables are not part of this tool yet.
 
 ``--update-names`` appends XED classes that are missing from
 tools/overlay/names.dzo, with the default id and printed text, and exits;
@@ -23,8 +29,9 @@ rows.json
 ---------
 {"meta": {...}, "ids": [mnemonic id names, index = id], "texts": [...],
  "rows": [row, ...]}
-row: id, space, map, mnemonic (id name; for a condition-code row the name of
-condition 0), cc (null, or family / source "opcode" | "scc" / the 16 id
+row: id (stage-4 order), form (the final row id the tables and the decoder
+use, assigned by stage 7; 0..7 are error rows), space, map, mnemonic (id
+name; for a condition-code row the name of condition 0), cc (null, or family / source "opcode" | "scc" / the 16 id
 names), match ([{opcodes, cubes}]: the row matches a state when the opcode
 is listed and one cube accepts the state; a cube maps a variable to the
 values it accepts and leaves unconstrained variables out; variables are
@@ -44,6 +51,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dz_rows   # noqa: E402
+import dz_sel    # noqa: E402
+import dz_tabs   # noqa: E402
 import dz_xed    # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,6 +122,71 @@ NAMES_HEADER = """\
 
 
 # --------------------------------------------------------------------------
+# rows.dzo: encoding forms XED lacks
+# --------------------------------------------------------------------------
+
+def _clone_source(db, no, iclass, cell, want):
+    """The one XED pattern a rows.dzo clone line selects."""
+    hits = [p for p in db.patterns
+            if p["iclass"] == iclass and not p.get("overlay")
+            and "%s/%d/%02X" % (p["space"], p["map"], p["opcode"]) == cell
+            and all(p[k] == v for k, v in want.items())]
+    if len(hits) != 1:
+        raise dz_rows.BuildError("rows.dzo:%d: selects %d patterns, want 1"
+                                 % (no, len(hits)))
+    return hits[0]
+
+
+def overlay_patterns(db, path):
+    """Append the clones of rows.dzo to ``db.patterns``.  -> number added.
+
+    A clone is a deep copy of one XED pattern with its opcode and / or
+    ModRM.reg constraint replaced; it is marked ``overlay`` and takes the
+    next free pattern id.  The XED pattern count in ``db.meta`` is unchanged.
+    """
+    if not os.path.exists(path):
+        return 0
+    added = 0
+    for no, f in dz_rows.read_dzo(path):
+        if f[0] != "clone" or ":" not in f or len(f) < 4:
+            raise dz_rows.BuildError("%s:%d: bad line" % (path, no))
+        cut = f.index(":")
+        want, sets = {}, {}
+        try:
+            for item in f[3:cut]:
+                key, value = item.split("=")
+                want[{"reg": "reg", "mod": "mod"}[key]] = \
+                    int(value) if key == "reg" else value
+            for item in f[cut + 1:]:
+                key, value = item.split("=")
+                if key == "opcode":
+                    sets["opcode"] = int(value, 16)
+                elif key == "reg" and value == "*":
+                    sets.update(reg=None, reg_range=None)
+                elif key == "reg" and ".." in value:
+                    lo, hi = value.split("..")
+                    sets.update(reg=None, reg_range=[int(lo), int(hi)])
+                elif key == "reg":
+                    sets.update(reg=int(value), reg_range=None)
+                else:
+                    raise ValueError(key)
+        except (ValueError, KeyError):
+            raise dz_rows.BuildError("%s:%d: bad field" % (path, no))
+        src = _clone_source(db, no, f[1], f[2], want)
+        new = json.loads(json.dumps(src),
+                         object_pairs_hook=collections.OrderedDict)
+        new.update(sets)
+        new.update(id=len(db.patterns), overlay=True,
+                   file="tools/overlay/rows.dzo",
+                   iform="%s_OVERLAY_%d" % (src["iform"], no),
+                   pattern="%s  [rows.dzo:%d %s]" % (
+                       src["pattern"], no, " ".join(f[cut + 1:])))
+        db.patterns.append(new)
+        added += 1
+    return added
+
+
+# --------------------------------------------------------------------------
 # JSON
 # --------------------------------------------------------------------------
 
@@ -178,19 +252,34 @@ def row_json(row, model):
     return out
 
 
-def write_rows(path, db, model):
+def rows_data(db, model):
+    """The content of rows.json as a dict (``form`` is added by stage 7)."""
     meta = collections.OrderedDict(
         xed_tag=db.meta["xed_tag"], patterns=len(db.patterns),
+        overlay_patterns=db.meta.get("n_overlay", 0),
+        flags=collections.OrderedDict(
+            (n, list(v)) for n, v in model.features.flags.items()),
+        implies=[list(i) for i in model.features.implies],
         classes=len(db.classes), rows=len(model.rows),
         features=model.features.defaults(),
         variables={s: {v: sorted(vals) for v, vals in
                        dz_rows.space_domain(s, model.features).items()}
                    for s in dz_rows.SPACES})
     texts = [""] + [model.names.text_of[n] for n in model.ids[1:]]
+    # one JSON round trip: stage 7 sees exactly what a reader of the file sees
+    rows = [json.loads(json.dumps(row_json(r, model)),
+                       object_pairs_hook=collections.OrderedDict)
+            for r in model.rows]
+    return collections.OrderedDict(meta=meta, ids=list(model.ids), texts=texts,
+                                   rows=rows)
+
+
+def write_rows(path, data):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write('{"meta": %s,\n"ids": %s,\n"texts": %s,\n"rows": [\n'
-                % (json.dumps(meta), json.dumps(model.ids), json.dumps(texts)))
-        f.write(",\n".join(json.dumps(row_json(r, model)) for r in model.rows))
+                % (json.dumps(data["meta"]), json.dumps(data["ids"]),
+                   json.dumps(data["texts"])))
+        f.write(",\n".join(json.dumps(r) for r in data["rows"]))
         f.write("\n]}\n")
 
 
@@ -202,19 +291,39 @@ def write_coverage(path, model):
                 pid, iclass, "dropped" if row is None else row, reason))
 
 
-def write_shapes(path, model):
+SHAPE_COLUMNS = ("space", "map", "opcode", "mode", "kind", "modrm",
+                 "imm_class", "slow_kind", "rows", "detail")
+
+
+def shape_rows(model):
+    """The lines of shapes.tsv as tuples of strings (SHAPE_COLUMNS)."""
+    out = []
+    for (space, mapno, op), modes in model.shapes.items():
+        for mode, e in modes.items():
+            shape = e["shape"]
+            slow = model.slow.get(e["detail"], "") if e["kind"] == "slow" else ""
+            out.append((space, "%d" % mapno, "%02X" % op, "%d" % mode, e["kind"],
+                        "" if shape is None else "%d" % int(shape.modrm),
+                        "" if shape is None else "%d" % shape.imm, "%s" % slow,
+                        ",".join(map(str, e["rows"])), e["detail"]))
+    return out
+
+
+def write_shapes(path, lines):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("space\tmap\topcode\tmode\tkind\tmodrm\timm_class\tslow_kind"
-                "\trows\tdetail\n")
-        for (space, mapno, op), modes in model.shapes.items():
-            for mode, e in modes.items():
-                shape = e["shape"]
-                slow = model.slow.get(e["detail"], "") if e["kind"] == "slow" else ""
-                f.write("%s\t%d\t%02X\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n" % (
-                    space, mapno, op, mode, e["kind"],
-                    "" if shape is None else int(shape.modrm),
-                    "" if shape is None else shape.imm, slow,
-                    ",".join(map(str, e["rows"])), e["detail"]))
+        f.write("\t".join(SHAPE_COLUMNS) + "\n")
+        for line in lines:
+            f.write("\t".join(line) + "\n")
+
+
+def shapes_dict(lines):
+    """shapes.tsv lines -> the structure dz_sel.load() returns."""
+    out = {}
+    for line in lines:
+        r = dict(zip(SHAPE_COLUMNS, line))
+        cell = (r["space"], int(r["map"]), int(r["opcode"], 16))
+        out.setdefault(cell, {})[int(r["mode"])] = r
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -235,10 +344,13 @@ def report_counts(db, model):
     out.append("XED tag %s: %d raw PATTERN lines, %d removed by UDELETE, %d by "
                "VERSION override" % (db.meta["xed_tag"], s1["raw_patterns"],
                                      s1["udelete_dropped"], s1["version_dropped"]))
-    out.append("patterns %d, classes %d, kept %d, dropped %d, rows %d, "
-               "mnemonic ids %d (plus INVALID = 0)"
-               % (len(db.patterns), len(db.classes), len(model.facts),
-                  len(model.dropped), len(model.rows), len(model.ids) - 1))
+    out.append("patterns %d (%d from XED + %d from rows.dzo), classes %d, "
+               "kept %d, dropped %d, rows %d, mnemonic ids %d (plus INVALID = 0)"
+               % (len(db.patterns),
+                  len(db.patterns) - db.meta.get("n_overlay", 0),
+                  db.meta.get("n_overlay", 0), len(db.classes),
+                  len(model.facts), len(model.dropped), len(model.rows),
+                  len(model.ids) - 1))
     pats, classes, rows = (collections.Counter(), collections.defaultdict(set),
                            collections.Counter())
     for p in db.patterns:
@@ -510,13 +622,81 @@ def report_decisions(model):
     return out
 
 
-def write_report(path, db, model, checks, clock, cached):
+def report_tables(T):
+    """Stages 7 to 9: assertions, formats, sizes, measured alternatives."""
+    out = ["DECODE-SIDE TABLES (stages 7 to 9)", ""]
+    for label, ok, note in T.checks:
+        out.append("  %-4s %s%s" % ("ok" if ok else "FAIL", label,
+                                    " - " + note if note else ""))
+    s = T.stats
+    out += ["", "rows %d (+8 error rows), duplicated rows %d" % (
+        s["rows"], s["copies"])]
+    out.append("cells %d: %d need no probe, %d one probe, %d two probes; "
+               "widest probe key %d bits" % (
+                   s["cells"], s["cells_no_probe"],
+                   s["cells"] - s["cells_no_probe"] - s["cells_two_probes"],
+                   s["cells_two_probes"], s["max_key_bits"]))
+    out.append("shapes %d first-probe + %d second-probe, recipes %d (%d "
+               "before merging), sel %d bytes (%d before overlapping)" % (
+                   s["top_shapes"], s["sub_shapes"], s["recipes"],
+                   s["recipes_before_merge"], s["sel_bytes"],
+                   s["sel_bytes_before_overlap"]))
+    out.append("root: %d (space, map) rows, %d distinct 8-entry blocks, pool "
+               "%d entries" % (len(T.db.maps()), s["root_blocks"], s["root_pool"]))
+    out.append("row classes %d = %d distinct attribute words x %d validity "
+               "classes as used; %d validity records" % (
+                   s["classes"], s["attr_words"], s["validity_classes"],
+                   s["validity_records"]))
+    out.append("lt rows: " + "; ".join(
+        "%d %s" % (i, n) for i, n in enumerate(T.length.lt_names)))
+    out.append("maps with one shape byte: " + ", ".join(
+        "%s/%d %02X" % (sm[0], sm[1], v)
+        for sm, v in sorted(T.length.uniform.items(),
+                            key=lambda kv: (dz_rows.SPACES.index(kv[0][0]), kv[0][1]))))
+    out += ["", "table sizes (bytes):"]
+    sizes, length, total = dz_tabs.sizes(T)
+    for name, n in sizes:
+        out.append("  %-8s %-6s x %5d  %6d  %s" % (
+            name, T.arrays[name][0], len(T.arrays[name][1]), n,
+            "(length tier)" if name in dz_tabs.LENGTH_TIER else ""))
+    out.append("  length tier %d, length + decode %d" % (length, total))
+    out += ["", "bit-packed against byte-aligned (entries, bits, bytes "
+            "packed, bytes aligned):"]
+    for name, n, w, p, a, best in T.packing:
+        out.append("  %-5s %5d x %2d bits: packed %5d, aligned %5d -> %s is "
+                   "smaller" % (name, n, w, p, a, best))
+    out.append("  cls is emitted as dz_u32 (26 bits do not fit one unaligned "
+               "32-bit load at every bit offset); sm and vp as plain arrays.")
+    out.append("  validity: %d classes x 2 record numbers + %d records x 8 "
+               "bytes = %d; two inline records per class would be %d" % (
+                   s["validity_classes"], s["validity_records"],
+                   T.sizes["vp"] + T.sizes["rv"], T.validity_direct))
+    sh = T.share
+    rw = T.widths["row"]
+    out += ["", "rows in more than one multi-row cell: %d (rows.json ids %s)"
+            % (len(sh["shared_rows"]), " ".join(map(str, sh["shared_rows"])))]
+    out.append("  rows in two DIFFERENT multi-row row lists: %d.  Every cell "
+               "that shares such a row has" % len(sh["rows_in_two_lists"]))
+    out.append("  the identical row list, so one consecutive run serves all "
+               "of them: cost 0 bytes.")
+    out.append("  measured alternatives: a private run per cell = %d copies "
+               "x %d bits = %d bytes plus a canonical-id" % (
+                   sh["per_cell_copies"], rw, (sh["per_cell_copies"] * rw + 7) // 8))
+    out.append("  map; an indirection (row-id list per multi-row cell) = %d "
+               "list entries x 12 bits = %d bytes." % (
+                   sh["list_entries"], (sh["list_entries"] * 12 + 7) // 8))
+    return out
+
+
+def write_report(path, db, model, checks, clock, cached, tables=None):
+    ok = not model.errors and not (tables and tables.errors)
+    nerr = len(model.errors) + (len(tables.errors) if tables else 0)
     parts = [
-        ["dizam generator report, stages 1 to 6",
-         "result: %s" % ("OK" if not model.errors else
-                         "FAILED (%d errors)" % len(model.errors))],
+        ["dizam generator report, stages 1 to 9 (decode side)",
+         "result: %s" % ("OK" if ok else "FAILED (%d errors)" % nerr)],
         report_counts(db, model),
         report_proofs(model, checks),
+    ] + ([report_tables(tables)] if tables else []) + [
         report_dropped(db, model),
         report_cells(model),
         report_names(model),
@@ -566,6 +746,8 @@ def run(args):
     db, cached = dz_xed.load(args.xed, args.out)
     clock("parse XED")
     parse_errors = db.errors()
+    db.meta["n_overlay"] = overlay_patterns(
+        db, os.path.join(args.overlay, "rows.dzo"))
     names_path = os.path.join(args.overlay, "names.dzo")
     if args.update_names:
         added = update_names(db, names_path)
@@ -576,19 +758,67 @@ def run(args):
     model.fail("parse", parse_errors)
     checks = proof_summary(db, model)
     os.makedirs(args.out, exist_ok=True)
-    write_rows(os.path.join(args.out, "rows.json"), db, model)
+    data = rows_data(db, model)
+    lines = shape_rows(model)
     write_coverage(os.path.join(args.out, "coverage.tsv"), model)
-    write_shapes(os.path.join(args.out, "shapes.tsv"), model)
-    clock("write outputs")
+    write_shapes(os.path.join(args.out, "shapes.tsv"), lines)
+    clock("write stage 1-6 outputs")
+    tables = None
+    spliced = None
+    if not model.errors:
+        try:
+            tables = dz_sel.build(dz_sel.Db(data), shapes_dict(lines),
+                                  lambda label: clock("stage 7/8: " + label))
+        except dz_sel.BuildError as e:
+            model.fail("stage 7", [str(e)])
+    if tables is not None:
+        for row in tables.db.rows:
+            row.j["form"] = row.form
+        try:
+            text = dz_tabs.emit(tables, data["meta"])
+            with open(os.path.join(args.out, "dz_tables.h"), "w",
+                      encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            dz_tabs.dump(tables, os.path.join(args.out, "tables.json"),
+                         data["meta"])
+            if args.header and not tables.errors:
+                spliced = dz_tabs.splice(args.header, text)
+        except dz_tabs.EmitError as e:
+            model.fail("stage 9", [str(e)])
+        clock("stage 9: emit")
+    write_rows(os.path.join(args.out, "rows.json"), data)
     write_report(os.path.join(args.out, "report.txt"), db, model, checks,
-                 clock, cached)
+                 clock, cached, tables)
     print_summary(db, model, checks, clock)
-    return 1 if model.errors else 0
+    failed = bool(model.errors)
+    if tables is not None:
+        failed |= print_tables(tables, args.header, spliced)
+    print("%.1f s; %s" % (clock.total(),
+                          "FAILED" if failed else "all proofs hold"))
+    return 1 if failed else 0
+
+
+def print_tables(T, header, spliced):
+    """Console summary of stages 7 to 9.  -> True when an assertion failed."""
+    bad = [c for c in T.checks if not c[1]]
+    print("stage 7-9: %d rows, %d shapes, %d recipes; %d of %d assertions hold"
+          % (T.stats["rows"], T.stats["top_shapes"] + T.stats["sub_shapes"],
+             T.stats["recipes"], len(T.checks) - len(bad), len(T.checks)))
+    for label, _, note in bad:
+        print("  FAIL %s%s" % (label, " - " + note if note else ""))
+    sizes, length, total = dz_tabs.sizes(T)
+    print("  tables: " + ", ".join("%s %d" % kv for kv in sizes))
+    print("  length tier %d bytes, length + decode %d bytes" % (length, total))
+    if header:
+        print("  %s: %s" % (header, "NOT spliced (assertions failed)" if bad
+                            else "tables spliced" if spliced else "up to date"))
+    return bool(bad)
 
 
 def print_summary(db, model, checks, clock):
-    print("xed %s: %d patterns, %d classes" % (
-        db.meta["xed_tag"], len(db.patterns), len(db.classes)))
+    print("xed %s: %d patterns (+ %d from rows.dzo), %d classes" % (
+        db.meta["xed_tag"], len(db.patterns) - db.meta.get("n_overlay", 0),
+        db.meta.get("n_overlay", 0), len(db.classes)))
     rows = collections.Counter(_space_of_row(r) for r in model.rows)
     print("rows %d (%s), dropped patterns %d, mnemonic ids %d" % (
         len(model.rows), ", ".join("%s %d" % (s, rows[s]) for s in (
@@ -603,8 +833,6 @@ def print_summary(db, model, checks, clock):
         print("ERROR " + e)
     if len(model.errors) > 40:
         print("... %d more errors, see report.txt" % (len(model.errors) - 40))
-    print("%.1f s; %s" % (clock.total(),
-                          "FAILED" if model.errors else "all proofs hold"))
 
 
 def main(argv=None):
@@ -614,6 +842,7 @@ def main(argv=None):
     ap.add_argument("--overlay", default=OVERLAY, help="overlay directory")
     ap.add_argument("--update-names", action="store_true",
                     help="append missing classes to names.dzo and exit")
+    ap.add_argument("--header", help="splice the tables into this dizam.h")
     args = ap.parse_args(argv)
     try:
         return run(args)

@@ -1,0 +1,18 @@
+# rows.dzo - encoding forms XED's data lacks, as clones of XED patterns.
+# Read by tools/dz_gen.py (overlay_patterns) before the row model is built.
+#
+#   clone CLASS CELL [reg=N] [mod=mem|reg] : [opcode=HH] [reg=*|N|A..B]
+#
+# The part before ":" selects exactly one XED pattern of instruction class
+# CLASS in opcode cell CELL (space/map/OPCODE) with that ModRM.reg and mod.
+# The part after ":" changes fields of the copy: the opcode byte, and the
+# ModRM.reg constraint ("*" any value, "A..B" a range).  Everything else,
+# including the XED feature switch of the source pattern, is kept.
+#
+# DZ_F_NO_HINTS (PLAN.md 11.2): with the hint instructions switched off,
+# the memory forms of 0F 0D and of 0F 18 /0../3 are hint NOPs.  XED has
+# such a NOP only where it has a switch (0F 18 /4 under PREFETCHRST=0);
+# these two rows copy that pattern.  The PREFETCHx rows they replace are
+# gated in vendor.dzo.
+clone NOP legacy/1/18 reg=4 mod=mem : opcode=0D reg=*
+clone NOP legacy/1/18 reg=4 mod=mem : reg=0..3

@@ -14,8 +14,13 @@
 #   gate   KIND VALUE NAME
 #          Patterns of that kind match only when f.NAME is 1.  KIND is
 #          "extension" (XED EXTENSION equals VALUE), "isa-prefix" (ISA_SET
-#          starts with VALUE), "attribute" (XED attribute) or "rex2"
-#          (the pattern's REX2 policy, e.g. "required").
+#          starts with VALUE), "attribute" (XED attribute), "rex2"
+#          (the pattern's REX2 policy, e.g. "required"), "class" (XED
+#          instruction class equals VALUE) or "cell" (the pattern's opcode
+#          cell, written space/map/OPCODE, e.g. legacy/0/82).
+#   imply  NAME VALUE NAME2 VALUE2
+#          When f.NAME is VALUE the decoder forces f.NAME2 to VALUE2, so the
+#          other combination never reaches the tables.
 
 flag amd    DZ_F_AMD       0
 flag mpx    DZ_F_MPX       0
@@ -47,3 +52,27 @@ gate extension  APXLEGACY     apx
 gate isa-prefix APX           apx
 gate rex2       required      apx
 gate attribute  UNDOCUMENTED  undoc
+
+# --- gates XED has no switch for (PLAN.md 11.2, "Not done") ---------------
+# DZ_F_NO_ABM: F3 0F B8 is not POPCNT (XED switches only LZCNT and TZCNT).
+# POPCNT is the only instruction in that cell; the gate is by cell so that
+# the EVEX (APX) form of POPCNT is not switched.
+gate cell       legacy/1/B8        abm
+# DZ_F_DOC_ONLY: 82 /r and D6 are not tagged UNDOCUMENTED by XED.
+gate cell       legacy/0/82        undoc
+gate class      SALC               undoc
+# DZ_F_NO_HINTS: 0F 0D and 0F 18 /0../3 memory forms become hint NOPs; the
+# NOP rows that replace them are in rows.dzo.
+gate class      PREFETCH_EXCLUSIVE hints
+gate class      PREFETCHW          hints
+gate class      PREFETCHWT1        hints
+gate class      PREFETCH_RESERVED  hints
+gate class      PREFETCHNTA        hints
+gate class      PREFETCHT0         hints
+gate class      PREFETCHT1         hints
+gate class      PREFETCHT2         hints
+# DZ_F_NO_HINTS covers all of 0F 18 .. 0F 1F, so it also turns the CET and
+# MPX instructions that live there back into NOPs.  The only rows with a CET
+# or MPX switch are in 0F 1A / 0F 1B / 0F 1E (checked by dz_sel.py).
+imply hints 0 cet 0
+imply hints 0 mpx 0

@@ -190,7 +190,10 @@ class Features:
     ``switch XED_FIELD pin VALUE``        patterns with another value drop
     ``gate KIND VALUE NAME``              patterns of that kind need f.NAME=1
                                           (KIND: extension, isa-prefix,
-                                          attribute, rex2)
+                                          attribute, rex2, class, cell)
+    ``imply NAME VALUE NAME2 VALUE2``     f.NAME=VALUE forces f.NAME2=VALUE2
+                                          (the decoder derives f.NAME2; the
+                                          other combination cannot occur)
     """
 
     def __init__(self, path):
@@ -198,6 +201,7 @@ class Features:
         self.flags = collections.OrderedDict()    # name -> (readme, default)
         self.switch = {}                          # XED field -> (kind, arg)
         self.gates = []                           # (kind, value, flag)
+        self.implies = []                         # (name, value, name2, value2)
         for no, f in read_dzo(path):
             try:
                 self._line(f)
@@ -215,6 +219,9 @@ class Features:
         elif f[0] == "gate" and len(f) == 4:
             self.flags[f[3]]
             self.gates.append((f[1], f[2], f[3]))
+        elif f[0] == "imply" and len(f) == 5:
+            self.flags[f[1]], self.flags[f[3]]
+            self.implies.append((f[1], int(f[2]), f[3], int(f[4])))
         else:
             raise ValueError
 
@@ -251,6 +258,10 @@ def _gate_applies(p, kind, value):
         return value in p["attributes"]
     if kind == "rex2":
         return p["rex2"] == value
+    if kind == "class":
+        return p["iclass"] == value
+    if kind == "cell":
+        return value == "%s/%d/%02X" % (p["space"], p["map"], p["opcode"])
     raise BuildError("unknown gate kind " + kind)
 
 
