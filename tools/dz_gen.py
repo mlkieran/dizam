@@ -18,6 +18,8 @@ Written into the output directory:
 
 ``--header FILE`` also splices the tables between ``/* DZ_TABLES_BEGIN */``
 and ``/* DZ_TABLES_END */`` of FILE (only when every assertion holds).
+It also rewrites the DZ_IDS region of FILE (tools/dz_ids.py) so that the
+DZ_MN_* constants are the mnemonic ids of the row table.
 The exit status is 0 only when every proof and assertion of every stage
 holds.  The encoder-side tables are not part of this tool yet.
 
@@ -50,6 +52,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dz_ids    # noqa: E402
 import dz_rows   # noqa: E402
 import dz_sel    # noqa: E402
 import dz_tabs   # noqa: E402
@@ -783,6 +786,8 @@ def run(args):
                          data["meta"])
             if args.header and not tables.errors:
                 spliced = dz_tabs.splice(args.header, text)
+                # the DZ_MN_* constants must be the ids the row table holds
+                spliced |= dz_ids.splice(args.header, data["ids"])[0]
         except dz_tabs.EmitError as e:
             model.fail("stage 9", [str(e)])
         clock("stage 9: emit")

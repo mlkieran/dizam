@@ -32,6 +32,8 @@ _ABOUT = {
     "rcp": "recipes: (mask, mul) pairs",
     "cls": "class words",
     "rv": "validity records: (mask, value) pairs",
+    "osz": "operand-size policies: 8 x 2 bits, log2 bytes",
+    "d8": "disp8 tuples: log2 N for L'L 0, 1, 2 and broadcast, 3 bits each",
     "pfx_set": "prefix scan: bits set, index = prefix code + 11 * (64-bit mode)",
     "pfx_clr": "prefix scan: bits cleared",
     "sm": "per space << 4 | map: [7:0] shape code, [15:8] root row",
@@ -54,9 +56,8 @@ class EmitError(Exception):
 def _fmt(ctype, name, v):
     if ctype == "dz_u32":
         return "0x%08xu" % v
-    if name in ("lt", "mrm", "sm"):
-        return "0x%0*x" % (2 * _BYTES[ctype], v)
-    return "%d" % v
+    # every emitted number is hexadecimal, padded to the entry's width
+    return "0x%0*x" % (2 * _BYTES[ctype], v)
 
 
 def _array(name, ctype, values):
@@ -120,6 +121,12 @@ def _comment(T, meta):
         " *          [7:5] EVEX kind, [13:8] disp8 tuple, [14] immediate is",
         " *          relative, [15] VSIB, [16] mod ignored, [17] rm ignored,",
         " *          [18] is4, [31:19] validity class v.",
+        " * osz[]    Per operand-size policy: log2 of the operand size in bytes",
+        " *          = (osz[policy] >> 2 * s) & 3, s = mode * 2 + operand-size",
+        " *          prefix (+ 2 with W in 64-bit mode).",
+        " * d8[]     Per disp8 tuple: log2 N = (d8[t] >> 3 * k) & 7, k = L'L, or",
+        " *          3 when EVEX.b and DZ__D8_BCST; + 1 with W in 64-bit mode",
+        " *          when DZ__D8_W.",
         " * vp, rv   i = vp[2v + (mod == 3)]; d = (fw ^ rv[2i+1]) & rv[2i].",
         " *          d == 0: the row stands.  Else the error row is UD_FEATURE",
         " *          when d has only DZ__FW_FEAT_* bits, UD_MODE when only those",
@@ -156,12 +163,83 @@ def _comment(T, meta):
     return c
 
 
+ACCESS = "/* table access: the only code that knows the layout */"
+ACCESS_END = "/* table access: end */"
+
+
+def _accessors(T):
+    """The accessor macros: every read of a table by the hand-written code.
+    A change of packing is a change here and nowhere else.  Macros only (no
+    braces: ``parse`` counts the initialiser groups); DZ__LD32 and DZ__X32
+    come from the hand-written part of the header."""
+    W = T.widths
+
+    def bits(member, width, index):
+        return "DZ__T_BITS(%s, 0x%x, %s)" % (member, width, index)
+
+    shp = bits("shp", W["shp"], "(s)") if W["shp"] else "((dz_u32)DZ__TAB.shp[s])"
+    mn = (1 << W["mnem"]) - 1
+    lines = [
+        "",
+        ACCESS,
+        "/* entry i of a member of w-bit entries packed from bit 0 upwards */",
+        "#define DZ__T_BITS(m, w, i) \\",
+        "\t((DZ__LD32(DZ__TAB.m + (((i) * (w)) >> 3)) >> (((i) * (w)) & 7)) & ((1u << (w)) - 1))",
+        "/* length tier: plain indexing */",
+        "#define DZ__T_LT(row, op)    ((dz_u32)DZ__TAB.lt[((row) << 8) + (op)])",
+        "#define DZ__T_MRM(i)         ((dz_u32)DZ__TAB.mrm[i])",
+        "/* bytes of immediate class c in size state s; on 64-bit hosts one load",
+        " * that does not wait for c */",
+        "#ifndef DZ__X32",
+        "#define DZ__T_IMMK(s, c) \\",
+        "\t((dz_u32)(((dz_u64)DZ__TAB.imm_k[2 * (s)] | (dz_u64)DZ__TAB.imm_k[2 * (s) + 1] << 32) \\",
+        "\t          >> ((c) << 2)) & 15)",
+        "#else",
+        "#define DZ__T_IMMK(s, c)     ((DZ__TAB.imm_k[2 * (s) + ((c) >> 3)] >> (((c) & 7) << 2)) & 15)",
+        "#endif",
+        "#define DZ__T_PFX_SET(c)     ((dz_u32)DZ__TAB.pfx_set[c])",
+        "#define DZ__T_PFX_CLR(c)     ((dz_u32)DZ__TAB.pfx_clr[c])",
+        "/* per space << 4 | map: shape code, root row */",
+        "#define DZ__T_SM_SHAPE(i)    ((dz_u32)DZ__TAB.sm[i] & 0xff)",
+        "#define DZ__T_SM_ROOT(i)     ((dz_u32)DZ__TAB.sm[i] >> 8)",
+        "/* root entry of opcode op in root row r: first row | shape << DZ__ROOT_SHAPE */",
+        "#define DZ__T_ROOT(r, op) \\",
+        "\t" + bits("root", W["root"],
+                    "(" + bits("rix", W["rix"], "(((r) << 5) + ((op) >> 3))")
+                    + " + ((op) & 7))"),
+        "/* shape s: recipe | sel offset << DZ__RCP_BITS */",
+        "#define DZ__T_SHP(s)         " + shp,
+        "#define DZ__T_RCP_MASK(r)    (DZ__TAB.rcp[2 * (r)])",
+        "#define DZ__T_RCP_MUL(r)     (DZ__TAB.rcp[2 * (r) + 1])",
+        "#define DZ__T_RCP_SH(r)      ((dz_u32)DZ__TAB.rsh[r])",
+        "#define DZ__T_SEL(i)         ((dz_u32)DZ__TAB.sel[i])",
+        "/* row f: mnemonic base id, class */",
+        "#define DZ__T_ROW_MN(f)      (" + bits("row", W["row"], "(f)") + " & 0x%x)" % mn,
+        "#define DZ__T_ROW_CLS(f)     (" + bits("row", W["row"], "(f)") + " >> 0x%x)" % W["mnem"],
+        "#define DZ__T_CLS(c)         (DZ__TAB.cls[c])",
+        "/* validity record of class v (register form: m = 1): mask, value */",
+        "#define DZ__T_VP(v, m)       ((dz_u32)DZ__TAB.vp[2 * (v) + (m)])",
+        "#define DZ__T_RV_MASK(i)     (DZ__TAB.rv[2 * (i)])",
+        "#define DZ__T_RV_VAL(i)      (DZ__TAB.rv[2 * (i) + 1])",
+        "/* log2 operand-size bytes of policy p in state s */",
+        "#define DZ__T_OSZ(p, s)      (((dz_u32)DZ__TAB.osz[p] >> ((s) << 1)) & 3)",
+        "/* disp8 tuple t: log2 N of field k (L'L 0..2, 3 = broadcast), flags */",
+        "#define DZ__T_D8(t, k)       (((dz_u32)DZ__TAB.d8[t] >> ((k) * 3)) & 7)",
+        "#define DZ__T_D8_BCST(t)     (((dz_u32)DZ__TAB.d8[t] >> %d) & 1)"
+        % (T.defines["DZ__D8_BCST"][0].bit_length() - 1),
+        "#define DZ__T_D8_W(t)        (((dz_u32)DZ__TAB.d8[t] >> %d) & 1)"
+        % (T.defines["DZ__D8_W"][0].bit_length() - 1),
+        ACCESS_END,
+    ]
+    return lines
+
+
 def emit(T, meta):
     """-> the text of the generated region, markers excluded."""
     out = _comment(T, meta)
     width = max(len(n) for n in T.defines)
     for name, (value, note) in T.defines.items():
-        text = "0x%08xu" % value if value > 0xFFFF else "%d" % value
+        text = "0x%08xu" % value if value > 0xFFFF else "0x%x" % value
         out.append("#define %-*s %-11s /* %s */" % (width, name, text, note))
     out += ["", "struct dz__tabs {"]
     order = sorted(T.arrays, key=lambda n: -_BYTES[T.arrays[n][0]])
@@ -185,6 +263,7 @@ def emit(T, meta):
             lines[-1] += ","
         out += lines
     out.append("};")
+    out += _accessors(T)
     text = "\n".join(out) + "\n"
     defines, arrays = parse(BEGIN + "\n" + text + END + "\n")
     if arrays != {n: list(v) for n, (_, v) in T.arrays.items()} or \

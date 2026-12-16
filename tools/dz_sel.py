@@ -1558,6 +1558,88 @@ class Tables:
 _CTYPE_BYTES = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4}
 
 
+def osz_word(names):
+    """Operand-size policy -> dz_u16 of eight 2-bit fields, log2 of the
+    operand size in bytes.  Field index: mode * 2 + operand-size prefix,
+    + 2 with W in 64-bit mode.  The rules are XED's OSZ_NONTERM followed by
+    the policy's nonterminals (datafiles/xed-eOSZ.txt)."""
+    names = set(names)
+    unknown = names - {"CR_WIDTH", "REFINING66", "IGNORE66", "DF64", "FORCE64",
+                       "IMMUNE66", "IMMUNE66_LOOP64", "IMMUNE_REXW"}
+    if unknown:
+        raise BuildError("operand-size policy %s has no rule" % sorted(unknown))
+    word = 0
+    for state in range(8):
+        mode, p66, w = (state >> 1, state & 1, 0) if state < 4 \
+            else (2, state & 1, state >> 1 & 1)
+        if mode == 2:
+            size = 3 if w else 1 if p66 else 2
+        else:
+            size = (1 if mode == 0 else 2) ^ (3 if p66 else 0)
+        if names & {"REFINING66", "IGNORE66"}:
+            size = 3 if mode == 2 and w else 1 if mode == 0 else 2
+        if "IMMUNE66" in names:
+            size = 3 if mode == 2 and w else 2
+        if "IMMUNE_REXW" in names and mode == 2:
+            size = 1 if p66 and not w else 2
+        if "DF64" in names and mode == 2:
+            size = 1 if p66 and not w else 3
+        if names & {"FORCE64", "IMMUNE66_LOOP64"} and mode == 2:
+            size = 3
+        if "CR_WIDTH" in names:
+            size = 3 if mode == 2 else 2
+        word |= size << 2 * state
+    return word
+
+
+D8_W = 1 << 12          # d8 word: one more doubling with W in 64-bit mode
+D8_BCST = 1 << 13       # d8 word: field 3 applies when EVEX.b is set
+
+
+def d8_word(tup):
+    """disp8*N tuple -> dz_u16: four 3-bit fields holding log2 N for
+    L'L = 0, 1, 2 and for an embedded broadcast, then D8_W and D8_BCST.
+    N = NELEM * ELEMENT_SIZE / 8 of XED's NELEM_* tables
+    (datafiles/avx512f/avx512-disp8.txt and the later extensions)."""
+    if not tup:
+        return 0
+    words = set()
+    sizes = sorted(e for _, e in tup)
+    for name, esize in tup:
+        e = esize.bit_length() - 4                  # log2 of the element bytes
+        frac = {"FULL": 0, "FULLMEM": 0, "HALF": 1, "HALFMEM": 1, "QUARTER": 2,
+                "QUARTERMEM": 2, "EIGHTHMEM": 3}
+        fixed = {"ONE": 0, "TUPLE2": 1, "TUPLE4": 2, "TUPLE8": 3, "TUPLE1_4X": 2}
+        if name in frac:
+            if esize & (esize - 1) or (name in ("FULL", "HALF", "QUARTER")
+                                       and esize < 8):
+                raise BuildError("disp8 tuple %s/%d" % (name, esize))
+            ll = [4 + i - frac[name] for i in range(3)]
+            bc = e if name in ("FULL", "HALF", "QUARTER") else None
+        elif name in fixed:
+            if esize < 8 or esize & (esize - 1):
+                raise BuildError("disp8 tuple %s/%d" % (name, esize))
+            ll, bc = [e + fixed[name]] * 3, None
+        elif name == "MEM128":                      # always 2 x 64 bits
+            ll, bc = [4] * 3, None
+        elif name == "MOVDDUP":                     # 1, 4, 8 x 64 bits
+            ll, bc = [3, 5, 6], None
+        else:
+            raise BuildError("disp8 tuple %s has no rule" % name)
+        if min(ll) < 0 or max(ll) > 7 or (bc is not None and not 0 <= bc <= 7):
+            raise BuildError("disp8 tuple %s/%d does not fit" % (name, esize))
+        word = ll[0] | ll[1] << 3 | ll[2] << 6
+        word |= (bc << 9 | D8_BCST) if bc is not None else ll[0] << 9
+        words.add(word)
+    if len(words) == 1:
+        return words.pop()
+    # one tuple at two element sizes: the size follows W (64-bit mode only)
+    if len(tup) == 2 and len({n for n, _ in tup}) == 1 and tup[0][0] == "ONE" \
+            and sizes[1] == 2 * sizes[0]:
+        return d8_word((("ONE", sizes[0]),)) | D8_W
+    raise BuildError("disp8 tuples %s have no common rule" % (tup,))
+
+
 def build(db, shapes, log=lambda s: None):
     """Run stages 7 and 8.  -> Tables."""
     T = Tables()
@@ -1599,6 +1681,8 @@ def build(db, shapes, log=lambda s: None):
     A["rcp"] = ("dz_u32", [v for m, mul, _ in sel.recipes for v in (m, mul)])
     A["cls"] = ("dz_u32", classes.words)
     A["rv"] = ("dz_u32", classes.rv)
+    A["osz"] = ("dz_u16", [osz_word(o) for o in classes.osz])
+    A["d8"] = ("dz_u16", [d8_word(t) for t in classes.d8])
     A["pfx_set"] = ("dz_u16", sets)
     A["pfx_clr"] = ("dz_u16", clrs)
     A["sm"] = ("dz_u16", length.sm)
@@ -1625,6 +1709,8 @@ def build(db, shapes, log=lambda s: None):
     D["DZ__NMNEM"] = (len(db.ids), "mnemonic ids, DZ_MN_INVALID included")
     D["DZ__LT_ROWS"] = (length.lt_rows, "256-byte rows of lt")
     D["DZ__LT_MAP1"] = (512, "offset of the legacy map 1 row in lt")
+    D["DZ__LT_ROW_MAP1"] = (2, "lt row of legacy map 1")
+    D["DZ__LT_ROW_M64"] = (1, "lt row of legacy map 0 in 64-bit mode")
     D["DZ__LT_MODRM"] = (LT_MODRM, "lt byte below 0x20: has ModRM")
     for name, cat in (("PREFIX", CAT_PREFIX), ("REX", CAT_REX), ("ESC", CAT_ESC),
                       ("SPECIAL", CAT_SPECIAL), ("NONE", CAT_NONE)):
@@ -1642,6 +1728,7 @@ def build(db, shapes, log=lambda s: None):
     D["DZ__RIX_BITS"] = (rix_bits, "width of a rix entry")
     D["DZ__ROOT_BITS"] = (root_bits, "width of a root entry")
     D["DZ__ROOT_SHAPE"] = (12, "root entry: shape = entry >> 12")
+    D["DZ__ROOT_FIRST"] = (0xFFF, "root entry: first row = entry & this")
     D["DZ__NSHP"] = (len(sel.shapes), "shapes")
     D["DZ__NTOP"] = (sel.ntop, "first-probe shapes; the rest are second-probe")
     D["DZ__SHP_BITS"] = (shp_packed, "width of a packed shp entry, 0 = dz_u16")
@@ -1658,6 +1745,10 @@ def build(db, shapes, log=lambda s: None):
         D["DZ__CL_" + name.upper()] = (shift, "class word: %d bit%s" % (
             width, "" if width == 1 else "s"))
     D["DZ__CL_VAL"] = (Classes.VAL_SHIFT, "class word: validity class")
+    D["DZ__NOSZ"] = (len(classes.osz), "operand-size policies (osz)")
+    D["DZ__ND8"] = (len(classes.d8), "disp8 tuples (d8)")
+    D["DZ__D8_W"] = (D8_W, "d8 word: one more doubling with W in 64-bit mode")
+    D["DZ__D8_BCST"] = (D8_BCST, "d8 word: field 3 applies when EVEX.b is set")
     D["DZ__NVAL"] = (len(classes.vals), "validity classes (2 bytes each in vp)")
     D["DZ__NREC"] = (len(classes.recs), "validity records (2 dz_u32 each in rv)")
     for b in _LEGACY:

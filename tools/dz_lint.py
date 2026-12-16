@@ -8,6 +8,10 @@ Checks the region from `#ifdef DZ_IMPLEMENTATION` to end of file, minus the
 generated block between /* DZ_TABLES_BEGIN */ and /* DZ_TABLES_END */.
 Prints `file:line: rule: text` per finding; exit 0 clean, 1 findings, 2 usage.
 
+Table layout: outside the generated region and the accessor block (from
+`/* table access: the only code that knows the layout */` to
+`/* table access: end */`) nothing may name DZ__TAB or dz__tab.
+
 This is a token-level checker, not a C parser.  It does not run the
 preprocessor: code in every #if branch is checked, macro bodies get the
 token rules only (switch, float, alloca, function pointer, loop marker).
@@ -168,6 +172,18 @@ class Lint:
 				inside = False
 				sl[i] = ''
 
+		# table access: only the accessor block (and the generated region,
+		# blanked above) may name the table object
+		self.tabok = set()
+		inside = False
+		for i, l in enumerate(raw):
+			if '/* table access: the only code that knows the layout */' in l:
+				inside = True
+			if inside:
+				self.tabok.add(first + i)
+			if '/* table access: end */' in l:
+				inside = False
+
 		self.exempt = {}			# line -> in a DZ__X32-off block
 		macros = []
 		frames = []
@@ -236,6 +252,9 @@ class Lint:
 			if t.k == 'id':
 				if s == 'switch':
 					self.f(t.ln, 'switch', '`switch` (jump tables)')
+				elif s in ('DZ__TAB', 'dz__tab') and t.ln not in self.tabok:
+					self.f(t.ln, 'table-access',
+					       '`%s` outside the table accessor block (use DZ__T_*)' % s)
 				elif s in ('float', 'double'):
 					self.f(t.ln, 'float', '`%s` (_fltused, soft-float)' % s)
 				elif s in ('alloca', '_alloca', '__builtin_alloca'):
@@ -780,6 +799,8 @@ SELF = [
 	            '\treturn (dz_u64)v << (n & 31);\n}\n'),
 	('shift64', '#ifndef DZ__X32\n#else\nDZ__FN static dz_u64 f(dz_u64 v, dz_u32 n)\n{\n'
 	            '\treturn v >> n;\n}\n#endif\n'),
+	('table-access', 'DZ__FN static dz_u32 f(dz_u32 i)\n{\n\treturn DZ__TAB.lt[i];\n}\n'),
+	('table-access', '#define DZ__MY_LT(i) (dz__tab.lt[i])\n'),
 	('clean', r'''
 /* A comment with / and % and switch, float, (*fp)(), while (x) { }. */
 #define DZ__WIDTH (64 / 8)
@@ -792,6 +813,9 @@ static int tab[] = { 1 / 2, 3 % 4 }; switch float
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* table access: the only code that knows the layout */
+#define DZ__T_LT(row, op) ((dz_u32)DZ__TAB.lt[((row) << 8) + (op)])
+/* table access: end */
 static const dz_u8 dz__lut[4] = { 1, 2, 4, 8 };
 static const char *const dz__nm[2] = { "a/b", "c%d" };
 DZ__FN static dz_u32 dz__sum(const dz_u8 *p, dz_u32 n)
