@@ -84,9 +84,12 @@ class TabDec:
             word = int.from_bytes(bytes(table[bit >> 3:(bit >> 3) + 4]), "little")
             return word >> (bit & 7) & ((1 << width) - 1)
 
-        # unpack the bit-packed tables once, with the C's read formula
+        # unpack the bit-packed tables once, with the C's read formula;
+        # width 0: a natural-width array, read as it stands
         def unpack(name, width):
             t = A[name]
+            if not width:
+                return list(t)
             return [bits(t, width, i) for i in range((len(t) - 3) * 8 // width)]
 
         self.rix = unpack("rix", D["DZ__RIX_BITS"])
@@ -326,9 +329,10 @@ class TabDec:
         row = t & 7 if t >= 0x78 else first + t
         if row < 8:
             return row, 0
+        # the row word carries the class word and both validity records
         word = self.row[row]
-        c = self.cls[word >> 11]
-        rec = self.vp[2 * (c >> 19) + mod3]
+        c = word >> self.D["DZ__ROW_CW"]
+        rec = word >> (self.D["DZ__ROW_REC1"] if mod3 else self.D["DZ__ROW_REC0"]) & 0x7F
         d = (fw ^ self.rv[2 * rec + 1]) & self.rv[2 * rec]
         if d:
             feat = self.feat[space != 0]
@@ -1268,7 +1272,7 @@ def _table_bytes(header):
     with open(header, encoding="utf-8") as f:
         text = f.read()
     a, b = dz_tabs.region(text)
-    width = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4}
+    width = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4, "dz_u64": 8}
     return sum(width[m.group(1)] * int(m.group(3))
                for m in dz_tabs._MEMBER.finditer(text[a:b]))
 

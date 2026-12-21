@@ -24,7 +24,7 @@ import re
 
 BEGIN = "/* DZ_TABLES_BEGIN */"
 END = "/* DZ_TABLES_END */"
-_BYTES = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4}
+_BYTES = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4, "dz_u64": 8}
 LENGTH_TIER = ("lt", "mrm", "imm_k", "sm", "pfx_set", "pfx_clr")
 
 _ABOUT = {
@@ -43,9 +43,9 @@ _ABOUT = {
     "rsh": "recipes: shift",
     "vp": "validity classes: record for mod != 3, record for mod == 3",
     "sel": "selector bytes",
-    "rix": "root block index, bit-packed",
-    "root": "root entries, bit-packed",
-    "row": "row words, bit-packed",
+    "rix": "root block index",
+    "root": "root entries",
+    "row": "row words",
 }
 
 
@@ -56,6 +56,8 @@ class EmitError(Exception):
 def _fmt(ctype, name, v):
     if ctype == "dz_u32":
         return "0x%08xu" % v
+    if ctype == "dz_u64":
+        return "0x%016xu" % v
     # every emitted number is hexadecimal, padded to the entry's width
     return "0x%0*x" % (2 * _BYTES[ctype], v)
 
@@ -107,16 +109,15 @@ def _comment(T, meta):
         " *          in 64-bit mode).  High byte: root row, 0xFF none.",
         " * imm_k[]  Size state = DZ_F_AMD << 4 | (mode + W in 64-bit mode) << 2",
         " *          | prefix 67 << 1 | operand-size prefix.",
-        " * root     nd = bits(root, DZ__ROOT_BITS, bits(rix, DZ__RIX_BITS,",
-        " *          row * 32 + (op >> 3)) + (op & 7)): [11:0] first row,",
-        " *          [..:12] shape.  bits(t, w, i) = (LD32(t + (i * w >> 3))",
-        " *          >> (i * w & 7)) & ((1 << w) - 1).",
+        " * root     nd = root[rix[row * 32 + (op >> 3)] + (op & 7)]: [11:0] first",
+        " *          row, [..:12] shape.",
         " * shp[]    [DZ__RCP_BITS-1:0] recipe r, above it the offset o:",
         " *          t = sel[o + (((fw & rcp[2r]) * rcp[2r+1]) >> rsh[r])].",
         " * sel[]    t < 0x78: row = first row + t.  0x78..0x7F: error row t & 7.",
         " *          t >= 0x80: probe once more with shape DZ__NTOP + (t & 0x7F).",
-        " * row      bits(row, DZ__ROW_WBITS, id): [10:0] mnemonic base id,",
-        " *          [..:11] class.  Rows 0..7 are error rows (id = DZ_ERR_*).",
+        " * row[]    [10:0] mnemonic base id, [17:11] validity record i for",
+        " *          mod != 3, [24:18] for mod == 3, [63:32] class word (cls[]).",
+        " *          Rows 0..7 are error rows (id = DZ_ERR_*), all zero.",
         " * cls[]    [0] condition-code fold, [4:1] operand-size policy,",
         " *          [7:5] EVEX kind, [13:8] disp8 tuple, [14] immediate is",
         " *          relative, [15] VSIB, [16] mod ignored, [17] rm ignored,",
@@ -127,7 +128,8 @@ def _comment(T, meta):
         " * d8[]     Per disp8 tuple: log2 N = (d8[t] >> 3 * k) & 7, k = L'L, or",
         " *          3 when EVEX.b and DZ__D8_BCST; + 1 with W in 64-bit mode",
         " *          when DZ__D8_W.",
-        " * vp, rv   i = vp[2v + (mod == 3)]; d = (fw ^ rv[2i+1]) & rv[2i].",
+        " * vp, rv   i = vp[2v + (mod == 3)] (inline in row[]);",
+        " *          d = (fw ^ rv[2i+1]) & rv[2i].",
         " *          d == 0: the row stands.  Else the error row is UD_FEATURE",
         " *          when d has only DZ__FW_FEAT_* bits, UD_MODE when only those",
         " *          and DZ__FW_MODE bits, UD_FILTER otherwise.",
@@ -179,6 +181,8 @@ def _accessors(T):
 
     shp = bits("shp", W["shp"], "(s)") if W["shp"] else "((dz_u32)DZ__TAB.shp[s])"
     mn = (1 << W["mnem"]) - 1
+    if W["row"] or W["root"] or W["rix"]:
+        raise EmitError("row, root and rix must be natural-width arrays")
     lines = [
         "",
         ACCESS,
@@ -204,21 +208,19 @@ def _accessors(T):
         "#define DZ__T_SM_ROOT(i)     ((dz_u32)DZ__TAB.sm[i] >> 8)",
         "/* root entry of opcode op in root row r: first row | shape << DZ__ROOT_SHAPE */",
         "#define DZ__T_ROOT(r, op) \\",
-        "\t" + bits("root", W["root"],
-                    "(" + bits("rix", W["rix"], "(((r) << 5) + ((op) >> 3))")
-                    + " + ((op) & 7))"),
+        "\t(DZ__TAB.root[DZ__TAB.rix[((r) << 5) + ((op) >> 3)] + ((op) & 7)])",
         "/* shape s: recipe | sel offset << DZ__RCP_BITS */",
         "#define DZ__T_SHP(s)         " + shp,
         "#define DZ__T_RCP_MASK(r)    (DZ__TAB.rcp[2 * (r)])",
         "#define DZ__T_RCP_MUL(r)     (DZ__TAB.rcp[2 * (r) + 1])",
         "#define DZ__T_RCP_SH(r)      ((dz_u32)DZ__TAB.rsh[r])",
         "#define DZ__T_SEL(i)         ((dz_u32)DZ__TAB.sel[i])",
-        "/* row f: mnemonic base id, class */",
-        "#define DZ__T_ROW_MN(f)      (" + bits("row", W["row"], "(f)") + " & 0x%x)" % mn,
-        "#define DZ__T_ROW_CLS(f)     (" + bits("row", W["row"], "(f)") + " >> 0x%x)" % W["mnem"],
-        "#define DZ__T_CLS(c)         (DZ__TAB.cls[c])",
-        "/* validity record of class v (register form: m = 1): mask, value */",
-        "#define DZ__T_VP(v, m)       ((dz_u32)DZ__TAB.vp[2 * (v) + (m)])",
+        "/* row f: mnemonic base id, class word, validity record (register",
+        " * form: m = 1); one 64-bit load serves all three */",
+        "#define DZ__T_ROW_MN(f)      ((dz_u32)DZ__TAB.row[f] & 0x%x)" % mn,
+        "#define DZ__T_ROW_CW(f)      ((dz_u32)(DZ__TAB.row[f] >> 0x20))",
+        "#define DZ__T_ROW_REC(f, m) \\",
+        "\t(((dz_u32)DZ__TAB.row[f] >> (DZ__ROW_REC0 + (DZ__ROW_REC1 - DZ__ROW_REC0) * (m))) & 0x7f)",
         "#define DZ__T_RV_MASK(i)     (DZ__TAB.rv[2 * (i)])",
         "#define DZ__T_RV_VAL(i)      (DZ__TAB.rv[2 * (i) + 1])",
         "/* log2 operand-size bytes of policy p in state s */",
@@ -298,7 +300,7 @@ def splice(path, generated):
 
 _DEFINE = re.compile(r"^#define\s+(DZ__\w+)\s+(0x[0-9a-fA-F]+|\d+)u?\s",
                      re.MULTILINE)
-_MEMBER = re.compile(r"^\t(dz_u8|dz_u16|dz_u32)\s+(\w+)\[(\d+)\];", re.MULTILINE)
+_MEMBER = re.compile(r"^\t(dz_u8|dz_u16|dz_u32|dz_u64)\s+(\w+)\[(\d+)\];", re.MULTILINE)
 _NUMBER = re.compile(r"0x[0-9a-fA-F]+|\d+")
 
 

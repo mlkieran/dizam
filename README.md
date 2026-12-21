@@ -10,6 +10,9 @@ No C runtime, no STL, no allocation, no `#include`.
 > until that review is done. Every speed and size figure is a **target or
 > estimate**; nothing has been measured. The build audit (section 12) and the
 > smoketest (section 15) are described in the present tense; neither exists yet.
+> **Scope of the first release:** the decoder (length, decode, operands, text)
+> and the smoketest. The encoder, emitter and relocation helpers (sections 8 to
+> 10) are deferred: they are declared in the header but not implemented.
 
 ```c
 #define DZ_IMPLEMENTATION

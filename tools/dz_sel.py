@@ -795,6 +795,8 @@ def sharing_report(db):
 # --------------------------------------------------------------------------
 
 M32 = 0xFFFFFFFF
+ROW_REC0 = 11          # row word: validity record for mod != 3
+ROW_REC1 = 18          # row word: validity record for mod == 3
 
 
 def _deposit(index, positions):
@@ -1532,7 +1534,10 @@ def pack_bits(values, width):
 
 
 def unpack_bits(data, width, index):
-    """Entry ``index`` of a pack_bits stream, read the way the C reads it."""
+    """Entry ``index`` of a pack_bits stream, read the way the C reads it.
+    Width 0: a natural-width array, entry ``index`` as it stands."""
+    if not width:
+        return data[index]
     bit = index * width
     word = int.from_bytes(bytes(data[bit >> 3:(bit >> 3) + 4]), "little")
     return word >> (bit & 7) & ((1 << width) - 1)
@@ -1555,7 +1560,7 @@ class Tables:
             self.errors.append("[stage 8] %s%s" % (label, " - " + note if note else ""))
 
 
-_CTYPE_BYTES = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4}
+_CTYPE_BYTES = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4, "dz_u64": 8}
 
 
 def osz_word(names):
@@ -1672,7 +1677,15 @@ def build(db, shapes, log=lambda s: None):
 
     mnem = [0] * ROW_BIAS + [db.ids.index(r.j["mnemonic"]) for r in forms]
     rowcls = [0] * ROW_BIAS + classes.row_class
-    row_words = [m | c << mn_bits for m, c in zip(mnem, rowcls)]
+    # row word, one natural load per row: [10:0] mnemonic, [17:11] validity
+    # record for mod != 3, [24:18] for mod == 3, [63:32] class word.  The
+    # class index of the packed layout is not needed once the word is inline.
+    row_words = []
+    for m, c in zip(mnem, rowcls):
+        w = classes.words[c]
+        v = w >> Classes.VAL_SHIFT
+        row_words.append(m | classes.vp[2 * v] << ROW_REC0 | classes.vp[2 * v + 1] << ROW_REC1
+                         | w << 32)
     shp_words = [r | off << rcp_bits for r, off in sel.shapes]
     sets, clrs = pfx_tables()
 
@@ -1686,20 +1699,18 @@ def build(db, shapes, log=lambda s: None):
     A["pfx_set"] = ("dz_u16", sets)
     A["pfx_clr"] = ("dz_u16", clrs)
     A["sm"] = ("dz_u16", length.sm)
-    if rcp_bits + off_bits <= 16:
-        A["shp"] = ("dz_u16", shp_words)
-        shp_packed = 0
-    else:
-        A["shp"] = ("dz_u8", pack_bits(shp_words, rcp_bits + off_bits))
-        shp_packed = rcp_bits + off_bits
+    # the tables read on every decode are natural-width arrays: a packed
+    # entry costs a multiply, two shifts and a mask per read (PLAN 11.2)
+    A["shp"] = ("dz_u16" if rcp_bits + off_bits <= 16 else "dz_u32", shp_words)
+    shp_packed = 0
     A["lt"] = ("dz_u8", length.lt)
     A["mrm"] = ("dz_u8", mrm_table())
     A["rsh"] = ("dz_u8", [s for _, _, s in sel.recipes])
     A["vp"] = ("dz_u8", classes.vp)
     A["sel"] = ("dz_u8", sel.sel)
-    A["rix"] = ("dz_u8", pack_bits(rix, rix_bits))
-    A["root"] = ("dz_u8", pack_bits(pool, root_bits))
-    A["row"] = ("dz_u8", pack_bits(row_words, rw_bits))
+    A["rix"] = ("dz_u16", rix)
+    A["root"] = ("dz_u32", pool)
+    A["row"] = ("dz_u64", row_words)
 
     D = T.defines
     D["DZ__NROW"] = (nrow, "rows, the 8 error rows included")
@@ -1725,8 +1736,8 @@ def build(db, shapes, log=lambda s: None):
     D["DZ__NONE_MODE"] = (NONE_MODE, "lt category 7: other CPU modes only")
     D["DZ__SM_ROW"] = (0x20, "sm low byte 0x20..0x7F: lt row + 0x20")
     D["DZ__NROOT"] = (len(db.maps()), "root rows (space, map)")
-    D["DZ__RIX_BITS"] = (rix_bits, "width of a rix entry")
-    D["DZ__ROOT_BITS"] = (root_bits, "width of a root entry")
+    D["DZ__RIX_BITS"] = (0, "rix: dz_u16 array (0 = natural width)")
+    D["DZ__ROOT_BITS"] = (0, "root: dz_u32 array (0 = natural width)")
     D["DZ__ROOT_SHAPE"] = (12, "root entry: shape = entry >> 12")
     D["DZ__ROOT_FIRST"] = (0xFFF, "root entry: first row = entry & this")
     D["DZ__NSHP"] = (len(sel.shapes), "shapes")
@@ -1737,9 +1748,11 @@ def build(db, shapes, log=lambda s: None):
     D["DZ__NSEL"] = (len(sel.sel), "bytes of sel")
     D["DZ__SEL_ERR"] = (SEL_ERR, "sel byte >= this: error row (byte & 7)")
     D["DZ__SEL_LINK"] = (SEL_LINK, "sel byte bit: second probe")
-    D["DZ__ROW_WBITS"] = (rw_bits, "width of a row word")
+    D["DZ__ROW_WBITS"] = (0, "row: dz_u64 array (0 = natural width)")
     D["DZ__ROW_MNEM"] = ((1 << mn_bits) - 1, "row word: mnemonic base id")
-    D["DZ__ROW_CLS"] = (mn_bits, "row word: class = word >> 11")
+    D["DZ__ROW_REC0"] = (ROW_REC0, "row word: validity record, mod != 3")
+    D["DZ__ROW_REC1"] = (ROW_REC1, "row word: validity record, mod == 3")
+    D["DZ__ROW_CW"] = (32, "row word: class word = word >> 32")
     D["DZ__NCLS"] = (len(classes.words), "classes")
     for name, shift, width in Classes.FIELDS:
         D["DZ__CL_" + name.upper()] = (shift, "class word: %d bit%s" % (
@@ -1764,8 +1777,8 @@ def build(db, shapes, log=lambda s: None):
         D["DZ__FW_FEAT_" + tag] = (feat, "validity: feature bits")
     D["DZ__FW_MODE"] = (fw_masks("legacy")[1], "validity: mode bits")
 
-    T.widths = dict(row=rw_bits, root=root_bits, rix=rix_bits,
-                    shp=shp_packed, rcp=rcp_bits, mnem=mn_bits)
+    T.widths = dict(row=0, root=0, rix=0, shp=shp_packed, rcp=rcp_bits, mnem=mn_bits)
+    T.logical_widths = dict(row=rw_bits, root=root_bits, rix=rix_bits)
 
     def packed(n, w):
         return (n * w + 7) // 8 + 3
@@ -1901,13 +1914,13 @@ def verify_cell(T, cell, rows):
                     "cell" % (cell, byte, form)]
         i, row = by_form[form]
         word = unpack_bits(T.arrays["row"][1], T.widths["row"], form)
-        vc = cls[word >> 11] >> Classes.VAL_SHIFT
+        recs = (word >> ROW_REC0 & 0x7F, word >> ROW_REC1 & 0x7F)
         st = truth.st
         for half in (0, 1):
-            rec = vp[2 * vc + half]
+            rec = recs[half]
             mask, value = rv[2 * rec], rv[2 * rec + 1]
             qh = q & (st.eq("mod", half) if "mod" in st.names else st.full)
-            if "mod" not in st.names and vp[2 * vc] != vp[2 * vc + 1]:
+            if "mod" not in st.names and recs[0] != recs[1]:
                 return ["cell %s: no ModRM but the validity halves differ"
                         % (cell,)]
             fail = {"f": 0, "m": 0, "o": 0}
@@ -1964,7 +1977,7 @@ def verify(T, log=lambda s: None):
     T.check("every recipe is injective on its key", ok,
             "%d recipes" % len(sel.recipes))
     nsub = len(sel.shapes) - sel.ntop
-    pool_n = (len(A["root"][1]) - 3) * 8 // T.widths["root"]
+    pool_n = len(A["root"][1])
     roots = [unpack_bits(A["root"][1], T.widths["root"], i) for i in range(pool_n)]
     rixes = [unpack_bits(A["rix"][1], T.widths["rix"], i)
              for i in range(len(db.maps()) * 32)]
@@ -1980,22 +1993,38 @@ def verify(T, log=lambda s: None):
             and len(A["lt"][1]) == 256 * length.lt_rows,
             "%d rix, %d root, %d sel, %d sm entries" % (
                 len(rixes), pool_n, len(A["sel"][1]), len(A["sm"][1])))
-    T.check("pool sizes", len(A["sel"][1]) <= 8192 and len(A["root"][1]) <= 8192
-            and len(A["row"][1]) <= 16384,
+    T.check("pool sizes", len(A["sel"][1]) <= 8192 and T.sizes["root"] <= 0x4000
+            and T.sizes["row"] <= 0x8000,
             "sel %d, root %d, row %d bytes" % (
-                len(A["sel"][1]), len(A["root"][1]), len(A["row"][1])))
-    T.check("packed entries are at most 25 bits wide (one 32-bit load)",
-            max(T.widths["row"], T.widths["root"], T.widths["rix"],
-                T.widths["shp"]) <= 25, str(T.widths))
+                len(A["sel"][1]), T.sizes["root"], T.sizes["row"]))
+    T.check("entries fit their natural width: rix 16, root 32, shp %d, row 64 bits"
+            % (8 * _CTYPE_BYTES[A["shp"][0]]),
+            T.logical_widths["rix"] <= 16 and T.logical_widths["root"] <= 32
+            and all(v >> (8 * _CTYPE_BYTES[A["shp"][0]]) == 0 for v in A["shp"][1])
+            and T.widths["shp"] == 0, str(T.logical_widths))
     T.check("class index, validity class and attribute fields in range", all(
         (w >> Classes.VAL_SHIFT) < len(classes.vals) for w in classes.words)
         and len(classes.recs) <= 256 and max(classes.vp) < len(classes.recs),
         "%d classes, %d validity classes, %d records" % (
             len(classes.words), len(classes.vals), len(classes.recs)))
-    T.check("row words decode back", all(
-        unpack_bits(A["row"][1], T.widths["row"], ROW_BIAS + i)
-        == (db.ids.index(r.j["mnemonic"]) | classes.row_class[i] << 11)
-        for i, r in enumerate(T.forms)), "%d rows" % len(T.forms))
+    def row_word(i):
+        w = classes.words[classes.row_class[i]]
+        v = w >> Classes.VAL_SHIFT
+        return (db.ids.index(T.forms[i].j["mnemonic"]) | classes.vp[2 * v] << ROW_REC0
+                | classes.vp[2 * v + 1] << ROW_REC1 | w << 32)
+
+    T.check("row words decode back: mnemonic, both validity records, class word",
+            all(unpack_bits(A["row"][1], T.widths["row"], ROW_BIAS + i) == row_word(i)
+                for i in range(len(T.forms)))
+            and len(classes.recs) <= 0x80 and ROW_REC1 + 7 <= 32,
+            "%d rows" % len(T.forms))
+    # the hand-written fast path of dz_decode folds these away for legacy rows
+    legacy = [i for i, r in enumerate(T.forms) if r.space == "legacy"]
+    T.check("legacy rows: EVEX kind 0, disp8 tuple 0, no VSIB",
+            all(classes.words[classes.row_class[i]] >> 5 & 7 == 0
+                and classes.words[classes.row_class[i]] >> 8 & 63 == 0
+                and classes.words[classes.row_class[i]] >> 15 & 1 == 0 for i in legacy),
+            "%d legacy rows" % len(legacy))
     T.check("error rows have mnemonic 0 and the always-valid class", all(
         unpack_bits(A["row"][1], T.widths["row"], i) == 0 for i in range(ROW_BIAS))
         and A["cls"][1][0] == 0 and A["vp"][1][:2] == [0, 0]

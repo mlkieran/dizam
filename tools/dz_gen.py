@@ -664,7 +664,8 @@ def report_tables(T):
             "(length tier)" if name in dz_tabs.LENGTH_TIER else ""))
     out.append("  length tier %d, length + decode %d" % (length, total))
     out += ["", "bit-packed against byte-aligned (entries, bits, bytes "
-            "packed, bytes aligned):"]
+            "packed, bytes aligned); row, root, rix and shp are emitted at "
+            "natural width for speed:"]
     for name, n, w, p, a, best in T.packing:
         out.append("  %-5s %5d x %2d bits: packed %5d, aligned %5d -> %s is "
                    "smaller" % (name, n, w, p, a, best))
@@ -675,7 +676,7 @@ def report_tables(T):
                    s["validity_classes"], s["validity_records"],
                    T.sizes["vp"] + T.sizes["rv"], T.validity_direct))
     sh = T.share
-    rw = T.widths["row"]
+    rw = T.logical_widths["row"]
     out += ["", "rows in more than one multi-row cell: %d (rows.json ids %s)"
             % (len(sh["shared_rows"]), " ".join(map(str, sh["shared_rows"])))]
     out.append("  rows in two DIFFERENT multi-row row lists: %d.  Every cell "
