@@ -73,9 +73,24 @@ merged cubes cover exactly the states of its patterns.
 
 Everything here is deterministic; nothing depends on dict or set order.
 """
+from __future__ import annotations
+
 import collections
 import itertools
 import re
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, AbstractSet, Any
+
+if TYPE_CHECKING:
+    from dz_xed import Database
+
+Pattern = dict[str, Any]
+Cube = dict[str, frozenset[int]]
+Cell = tuple[str, int, int]
+Group = tuple[Any, ...]
+Table = tuple[tuple[str, ...], list[tuple[Cube, Any]]]
+Entry = dict[str, Any]
+Slot = tuple[str, Any, str, str, tuple[Any, ...]]
 
 SPACES = ("legacy", "vex", "evex", "xop")
 
@@ -167,11 +182,9 @@ class BuildError(Exception):
     """An overlay file or the database breaks a rule that stops the build."""
 
 
-# --------------------------------------------------------------------------
 # overlay files
-# --------------------------------------------------------------------------
 
-def read_dzo(path):
+def read_dzo(path: str) -> list[tuple[int, list[str]]]:
     """Lines of an overlay file as (line number, [fields])."""
     out = []
     with open(path, encoding="utf-8") as f:
@@ -196,19 +209,20 @@ class Features:
                                           other combination cannot occur)
     """
 
-    def __init__(self, path):
+    def __init__(self, path: str) -> None:
         self.path = path
-        self.flags = collections.OrderedDict()    # name -> (readme, default)
-        self.switch = {}                          # XED field -> (kind, arg)
-        self.gates = []                           # (kind, value, flag)
-        self.implies = []                         # (name, value, name2, value2)
+        # name -> (readme, default)
+        self.flags: collections.OrderedDict[str, tuple[str, int]] = collections.OrderedDict()
+        self.switch: dict[str, tuple[str, Any]] = {}    # XED field -> (kind, arg)
+        self.gates: list[tuple[str, str, str]] = []     # (kind, value, flag)
+        self.implies: list[tuple[str, int, str, int]] = []  # (name, value, name2, value2)
         for no, f in read_dzo(path):
             try:
                 self._line(f)
             except (IndexError, ValueError, KeyError):
                 raise BuildError("%s:%d: bad line %s" % (path, no, " ".join(f)))
 
-    def _line(self, f):
+    def _line(self, f: list[str]) -> None:
         if f[0] == "flag" and len(f) == 4:
             self.flags[f[1]] = (f[2], int(f[3]))
         elif f[0] == "switch" and len(f) == 4 and f[2] == "flag":
@@ -225,10 +239,10 @@ class Features:
         else:
             raise ValueError
 
-    def defaults(self):
+    def defaults(self) -> dict[str, int]:
         return {"f." + n: d for n, (_, d) in self.flags.items()}
 
-    def constrain(self, p, cube):
+    def constrain(self, p: Pattern, cube: dict[str, AbstractSet[int]]) -> str | None:
         """Add the feature constraints of pattern ``p`` to ``cube``.
 
         Returns a drop reason when a pinned switch excludes the pattern.
@@ -249,7 +263,7 @@ class Features:
         return None
 
 
-def _gate_applies(p, kind, value):
+def _gate_applies(p: Pattern, kind: str, value: str) -> bool:
     if kind == "extension":
         return p["extension"] == value
     if kind == "isa-prefix":
@@ -268,14 +282,14 @@ def _gate_applies(p, kind, value):
 REP_CLASS = re.compile(r"^(REP|REPE|REPNE)_")
 
 
-def default_id(iclass):
+def default_id(iclass: str) -> str:
     """README section 8 rules 1 and 2: the id name of a XED class."""
     name = REP_CLASS.sub("", iclass)
     name = re.sub(r"_LOCK$", "", name)
     return re.sub(r"_NEAR$", "", name)
 
 
-def cc_family(idname):
+def cc_family(idname: str) -> tuple[str, int] | None:
     """-> (family, slot) when ``idname`` is a condition-code family member."""
     for family, codes in CC_FAMILIES.items():
         if idname.startswith(family) and idname[len(family):] in codes:
@@ -286,10 +300,10 @@ def cc_family(idname):
 class Names:
     """names.dzo: ``XED_CLASS  ID_NAME  printed_text`` per line."""
 
-    def __init__(self, path):
+    def __init__(self, path: str) -> None:
         self.path = path
-        self.id_of = {}        # XED class -> id name
-        self.text_of = {}      # id name -> printed text
+        self.id_of: dict[str, str] = {}        # XED class -> id name
+        self.text_of: dict[str, str] = {}      # id name -> printed text
         for no, f in read_dzo(path):
             if len(f) != 3:
                 raise BuildError("%s:%d: want CLASS ID text" % (path, no))
@@ -305,21 +319,22 @@ class Names:
                 raise BuildError("%s:%d: id %s has two texts" % (path, no, idname))
             self.id_of[iclass] = idname
 
-    def check_classes(self, classes):
+    def check_classes(self, classes: Iterable[str]) -> tuple[list[str], list[str]]:
         """-> (missing classes, entries no class uses)."""
         present = set(classes)
         missing = sorted(present - set(self.id_of))
         unused = sorted(set(self.id_of) - present)
         return missing, unused
 
-    def ordered_ids(self, classes):
+    def ordered_ids(self, classes: Iterable[str]) -> list[str]:
         """Id names in id order; index 0 is INVALID.
 
         Alphabetical, except that each condition-code family is one block of
         16 in condition-code order, placed where its first member sorts.
         """
         ids = sorted({self.id_of[c] for c in classes})
-        blocks, singles = collections.OrderedDict(), []
+        blocks: collections.OrderedDict[str, dict[int, str]] = collections.OrderedDict()
+        singles: list[tuple[str, list[str]]] = []
         for name in ids:
             fam = cc_family(name)
             if fam:
@@ -335,13 +350,11 @@ class Names:
         return ["INVALID"] + [n for _, block in singles for n in block]
 
 
-# --------------------------------------------------------------------------
 # cubes
-# --------------------------------------------------------------------------
 
-def space_domain(space, features):
+def space_domain(space: str, features: Features) -> Cube:
     """variable -> frozenset of its values, for one encoding space."""
-    dom = collections.OrderedDict()
+    dom: Cube = collections.OrderedDict()
     for var, values in _COMMON_VARS + _SPACE_VARS[space]:
         dom[var] = frozenset(values)
     for flag in features.flags:
@@ -349,11 +362,11 @@ def space_domain(space, features):
     return dom
 
 
-def cube_get(cube, var, dom):
+def cube_get(cube: Cube, var: str, dom: Cube) -> frozenset[int]:
     return cube.get(var, dom[var])
 
 
-def cube_and(a, b):
+def cube_and(a: Cube, b: Cube) -> Cube | None:
     """Intersection of two cubes, or None when it is empty."""
     out = dict(a)
     for var, values in b.items():
@@ -364,12 +377,12 @@ def cube_and(a, b):
     return out
 
 
-def cube_within(a, b):
+def cube_within(a: Cube, b: Cube) -> bool:
     """True when cube ``a`` lies inside cube ``b``."""
     return all(var in a and a[var] <= values for var, values in b.items())
 
 
-def cube_covered(cube, cover, dom):
+def cube_covered(cube: Cube, cover: Iterable[Cube], dom: Cube) -> bool:
     """True when every state of ``cube`` is in some cube of ``cover``."""
     for other in cover:
         if cube_and(cube, other) is None:
@@ -387,11 +400,11 @@ def cube_covered(cube, cover, dom):
     return False
 
 
-def _cube_key(cube):
+def _cube_key(cube: Cube) -> tuple[tuple[str, tuple[int, ...]], ...]:
     return tuple(sorted((v, tuple(sorted(s))) for v, s in cube.items()))
 
 
-def merge_cubes(cubes, dom):
+def merge_cubes(cubes: Iterable[Cube], dom: Cube) -> list[Cube]:
     """Join cubes that differ in one variable until none can be joined.
 
     The result covers exactly the same states (each step is a union of two
@@ -413,7 +426,7 @@ def merge_cubes(cubes, dom):
     return [todo[k] for k in sorted(todo)]
 
 
-def _join(a, b, dom):
+def _join(a: Cube, b: Cube, dom: Cube) -> Cube | None:
     """The union of two cubes when it is itself a cube, else None."""
     if cube_within(a, b):
         return dict(b)
@@ -432,7 +445,7 @@ def _join(a, b, dom):
     return out
 
 
-def reachable_boxes(space, mapno):
+def reachable_boxes(space: str, mapno: int) -> list[Cube]:
     """The reachable part of the state space as a list of cubes."""
     if space != "legacy":
         return [{}]
@@ -445,7 +458,7 @@ def reachable_boxes(space, mapno):
     return boxes
 
 
-def reachable_overlap(a, b, boxes):
+def reachable_overlap(a: Cube, b: Cube, boxes: list[Cube]) -> Cube | None:
     """A reachable cube inside both ``a`` and ``b``, or None."""
     both = cube_and(a, b)
     if both is None:
@@ -457,7 +470,7 @@ def reachable_overlap(a, b, boxes):
     return None
 
 
-def _effective_asize(ma):
+def _effective_asize(ma: int) -> int:
     return ((16, 32), (32, 16), (64, 32))[ma >> 1][ma & 1]
 
 
@@ -468,7 +481,7 @@ _EASZ_SET = {"any": (16, 32, 64), "not16": (32, 64), "16": (16,),
 _REP_VALUE = {0: 0, 2: 2, 3: 3}
 
 
-def _legacy_constraints(p, c):
+def _legacy_constraints(p: Pattern, c: dict[str, AbstractSet[int]]) -> None:
     if p["osz66"] is not None:
         c["p66"] = {p["osz66"]}
     if p["rep"] is not None:
@@ -489,7 +502,7 @@ def _legacy_constraints(p, c):
         c["lock"] = {0}
 
 
-def _evex_constraints(p, c):
+def _evex_constraints(p: Pattern, c: dict[str, AbstractSet[int]]) -> None:
     # ND shares the b bit; NF is aaa bit 2 with aaa[1:0] = 0 (XED's EVAPX);
     # the source condition code of CCMP / CTEST is v4 << 3 | aaa.
     for value in (p["evex_b"], p["nd"]):
@@ -514,9 +527,9 @@ def _evex_constraints(p, c):
         c["u"] = {p["evex_u"]}
 
 
-def pattern_cube(p, features, dom):
+def pattern_cube(p: Pattern, features: Features, dom: Cube) -> tuple[Cube, str | None]:
     """-> (cube, drop reason).  The cube of one pattern over ``dom``."""
-    c = {}
+    c: dict[str, AbstractSet[int]] = {}
     c["ma"] = {m * 2 + a for m in _MODE_SET[p["mode"]] for a in (0, 1)
                if p["asz67"] in (None, a)
                and _effective_asize(m * 2 + a) in _EASZ_SET[p["easz"]]}
@@ -547,9 +560,9 @@ def pattern_cube(p, features, dom):
         if p["space"] == "evex":
             _evex_constraints(p, c)
     reason = features.constrain(p, c)
-    cube = {}
-    for var, values in c.items():
-        values = frozenset(values)
+    cube: Cube = {}
+    for var, given in c.items():
+        values = frozenset(given)
         if not values <= dom[var]:
             raise BuildError("pattern %d: %s=%s outside its domain"
                              % (p["id"], var, sorted(values)))
@@ -560,7 +573,7 @@ def pattern_cube(p, features, dom):
     return cube, reason
 
 
-def pattern_opcodes(p):
+def pattern_opcodes(p: Pattern) -> list[int]:
     """The opcode bytes (cells) a pattern occupies."""
     if not p["srm"]:
         return [p["opcode"]]
@@ -569,9 +582,7 @@ def pattern_opcodes(p):
     return [p["opcode"] | i for i in range(8) if i not in (p["srm_not"] or ())]
 
 
-# --------------------------------------------------------------------------
 # canonical operands and pattern properties
-# --------------------------------------------------------------------------
 
 _FAMILY = ((r"^[XYZ]MM_", "vec"), (r"^MASK", "k"), (r"^GPR8_", "g8"),
            (r"^(V?GPR(16|32|64|v|y|z)|A_GPR)_", "g"), (r"^MMX_", "mm"),
@@ -586,7 +597,7 @@ _FIXED_BASE = (
     (r"^(?:[RE]?|r)IP$", "IP"), (r"^[RE]?FLAGS$", "FLAGS"))
 
 
-def fixed_base(name):
+def fixed_base(name: str) -> str:
     """The size-independent name of an implicit register (EAX, OrAX -> AX),
     so that the 16-, 32- and 64-bit forms of an instruction share a slot."""
     for rx, base in _FIXED_BASE:
@@ -595,22 +606,24 @@ def fixed_base(name):
     return name
 
 
-def reg_family(nt):
+def reg_family(nt: str) -> str:
     for rx, family in _FAMILY:
         if re.search(rx, nt):
             return family
     return nt
 
 
-def _width_of(o, widths):
+def _width_of(o: dict[str, Any],
+              widths: dict[str, dict[str, Any]]) -> tuple[str | None, str | None]:
     width = o["width"] or o.get("width_implied")
     xtype = o["xtype"] or (widths[width]["xtype"] if width in widths else None)
     return width, xtype
 
 
-def _memory_components(p):
+def _memory_components(p: Pattern) -> dict[str, dict[str, tuple[Any, str, str]]]:
     """MEMn index -> {component: (register or value, access, visibility)}."""
-    comps = collections.defaultdict(dict)
+    comps: collections.defaultdict[str, dict[str, tuple[Any, str, str]]] = \
+        collections.defaultdict(dict)
     for o in p["operands"]:
         if o["kind"] == "memcomp":
             m = re.match(r"^([A-Z]+?)([01]?)$", o["name"])
@@ -619,7 +632,8 @@ def _memory_components(p):
     return comps
 
 
-def _slot(p, o, comps, widths):
+def _slot(p: Pattern, o: dict[str, Any], comps: dict[str, dict[str, tuple[Any, str, str]]],
+          widths: dict[str, dict[str, Any]]) -> Slot:
     """-> (key, access, visibility, family, descriptor) of one operand."""
     width, xtype = _width_of(o, widths)
     mods = tuple(o["mods"])
@@ -656,7 +670,7 @@ def _slot(p, o, comps, widths):
     raise BuildError("pattern %d: operand kind %s" % (p["id"], kind))
 
 
-def canonical_operands(p, widths):
+def canonical_operands(p: Pattern, widths: dict[str, dict[str, Any]]) -> list[Slot]:
     """The operand list as slots, independent of XED's REGn / MEMn numbering.
 
     Memory components (BASEn, SEGn, INDEX, SCALE) are attached to their
@@ -664,7 +678,8 @@ def canonical_operands(p, widths):
     of a key gets a ``#n`` suffix.
     """
     comps = _memory_components(p)
-    slots, seen = [], collections.Counter()
+    slots: list[Slot] = []
+    seen: collections.Counter[str] = collections.Counter()
     for o in p["operands"]:
         if o["kind"] == "memcomp":
             continue
@@ -676,7 +691,7 @@ def canonical_operands(p, widths):
     return slots
 
 
-def _check_derived_fields(p, slots):
+def _check_derived_fields(p: Pattern, slots: list[Slot]) -> None:
     """Fields this module does not carry because the operands imply them."""
     mods = {m for s in slots for m in (s[4][4] if s[4][0] == "reg" else ())}
     if p["rounding"] != ("TXT=ROUNDC" in mods) or p["sae"] != ("TXT=SAESTR" in mods):
@@ -688,9 +703,9 @@ def _check_derived_fields(p, slots):
                          % p["id"])
 
 
-def pattern_props(p, slots):
+def pattern_props(p: Pattern, slots: list[Slot]) -> dict[str, Any]:
     """property name -> value: what a row must reproduce for this pattern."""
-    props = collections.OrderedDict()
+    props: dict[str, Any] = collections.OrderedDict()
     props["class"] = p["iclass"]
     for key, acc, vis, family, desc in slots:
         props["acc:" + key] = acc
@@ -721,7 +736,7 @@ def pattern_props(p, slots):
     return props
 
 
-def evex_kind(p):
+def evex_kind(p: Pattern) -> str | None:
     """How the EVEX payload of a pattern is read (PLAN 7.4)."""
     if p["space"] != "evex":
         return None
@@ -732,14 +747,15 @@ def evex_kind(p):
     return "avx512"
 
 
-def prop_kind(name):
+def prop_kind(name: str) -> str:
     return name.split(":", 1)[0]
 
 
 class Fact:
     """One kept pattern: its cube, group and properties."""
 
-    def __init__(self, p, cube, idname, widths):
+    def __init__(self, p: Pattern, cube: Cube, idname: str,
+                 widths: dict[str, dict[str, Any]]) -> None:
         self.p = p
         self.id = p["id"]
         self.cube = cube
@@ -750,7 +766,7 @@ class Fact:
         self.order = [s[0] for s in slots]
         self.props = pattern_props(p, slots)
         self.family = cc_family(idname)
-        self.cc_source = None
+        self.cc_source: str | None = None
         self.group = self._group()
         # the cube used to tell patterns of one row apart: the opcode's low
         # bits count as a decoded field inside a folded opcode family.
@@ -760,7 +776,7 @@ class Fact:
         elif p["srm"]:
             self.sep[OP_VAR] = frozenset(o & 7 for o in self.opcodes)
 
-    def _group(self):
+    def _group(self) -> Group:
         p = self.p
         opcode, mnemonic = p["opcode"], self.idname
         if self.family:
@@ -773,7 +789,7 @@ class Fact:
             mnemonic = family + "cc"
             if self.cc_source == "opcode":
                 opcode &= ~15
-        pp = None
+        pp: int | str | None = None
         if p["space"] != "legacy":
             pp = p["vex_pp"]
             if p["space"] == "evex" and p["map"] == 4 and pp in (0, 1):
@@ -782,10 +798,12 @@ class Fact:
                 tuple(p["reg_range"] or ()), p["rm"], pp)
 
 
-def make_facts(db, features, names):
+def make_facts(db: Database, features: Features,
+               names: Names) -> tuple[list[Fact], list[tuple[int, str]], dict[str, Cube]]:
     """-> (facts, dropped [(pattern id, reason)])."""
     doms = {s: space_domain(s, features) for s in SPACES}
-    facts, dropped = [], []
+    facts: list[Fact] = []
+    dropped: list[tuple[int, str]] = []
     for p in db.patterns:
         cube, reason = pattern_cube(p, features, doms[p["space"]])
         if reason:
@@ -795,18 +813,16 @@ def make_facts(db, features, names):
     return facts, dropped, doms
 
 
-# --------------------------------------------------------------------------
 # stage 2: disjointness
-# --------------------------------------------------------------------------
 
-def _show_cube(cube):
+def _show_cube(cube: Cube) -> str:
     return " ".join("%s=%s" % (v, ",".join(map(str, sorted(s))))
                     for v, s in sorted(cube.items())) or "(any)"
 
 
-def prove_disjoint_patterns(facts):
+def prove_disjoint_patterns(facts: list[Fact]) -> list[str]:
     """No reachable state of a cell matches two patterns.  -> error list."""
-    cells = collections.defaultdict(list)
+    cells: collections.defaultdict[Cell, list[Fact]] = collections.defaultdict(list)
     for f in facts:
         for op in f.opcodes:
             cells[(f.p["space"], f.p["map"], op)].append(f)
@@ -825,13 +841,14 @@ def prove_disjoint_patterns(facts):
     return errors
 
 
-def cell_sort_key(cell):
+def cell_sort_key(cell: Cell) -> tuple[int, int, int]:
     return SPACES.index(cell[0]), cell[1], cell[2]
 
 
-def prove_disjoint_rows(rows):
+def prove_disjoint_rows(rows: list[Row]) -> list[str]:
     """No reachable state of a cell matches two rows.  -> error list."""
-    cells = collections.defaultdict(list)
+    cells: collections.defaultdict[Cell, list[tuple[Row, list[Cube]]]] = \
+        collections.defaultdict(list)
     for row in rows:
         for op, cubes in row.match.items():
             cells[(row.space, row.map, op)].append((row, cubes))
@@ -852,16 +869,14 @@ def prove_disjoint_rows(rows):
     return errors
 
 
-# --------------------------------------------------------------------------
 # stage 4: folding
-# --------------------------------------------------------------------------
 
-def separated(a, b, variables):
+def separated(a: Cube, b: Cube, variables: Iterable[str]) -> bool:
     """True when a variable in ``variables`` tells cubes a and b apart."""
     return any(v in a and v in b and not (a[v] & b[v]) for v in variables)
 
 
-def conflict(f, g):
+def conflict(f: Fact, g: Fact) -> tuple[str, Any, Any] | None:
     """Why facts f and g cannot share a row, or None when they can."""
     names = list(f.props)
     names += [n for n in g.props if n not in f.props]
@@ -878,7 +893,7 @@ def conflict(f, g):
     return None
 
 
-def merge_order(order, seq):
+def merge_order(order: list[str], seq: list[str]) -> list[str] | None:
     """Insert ``seq`` into ``order`` keeping both orders, or None."""
     pos = {k: i for i, k in enumerate(order)}
     last = -1
@@ -899,11 +914,11 @@ def merge_order(order, seq):
 
 
 class _Cluster:
-    def __init__(self, fact):
+    def __init__(self, fact: Fact) -> None:
         self.facts = [fact]
         self.order = list(fact.order)
 
-    def try_add(self, fact):
+    def try_add(self, fact: Fact) -> tuple[tuple[str, Any, Any], Fact] | None:
         """Add the fact, or return why it does not fit."""
         order = merge_order(self.order, fact.order)
         if order is None:
@@ -920,14 +935,14 @@ class _Cluster:
 class Refusal:
     """A fold that was refused: two rows of one group stay separate."""
 
-    def __init__(self, group, a, b, why):
+    def __init__(self, group: Group, a: Fact, b: Fact, why: tuple[str, Any, Any]) -> None:
         self.group, self.a, self.b = group, a, b
         self.prop, self.value_a, self.value_b = why
 
-    def kind(self):
+    def kind(self) -> str:
         return prop_kind(self.prop)
 
-    def text(self):
+    def text(self) -> str:
         allowed = SANCTION.get(self.kind(), ())
         rule = ("may depend only on " + ", ".join(allowed)) if allowed \
             else "must be equal within a row"
@@ -939,22 +954,23 @@ class Refusal:
                    rule, self.a.id, self.b.id))
 
 
-def _short(value):
+def _short(value: Any) -> str:
     if isinstance(value, tuple):
         return "(" + " ".join(_short(v) for v in value) + ")"
     return str(value)
 
 
-def fold(facts, doms):
+def fold(facts: list[Fact], doms: dict[str, Cube]) -> tuple[list[Row], list[Refusal]]:
     """Greedy first-fit clustering inside each group.  -> (rows, refusals)."""
-    groups = collections.OrderedDict()
+    groups: collections.OrderedDict[Group, list[Fact]] = collections.OrderedDict()
     for f in facts:
         groups.setdefault(f.group, []).append(f)
-    rows, refusals = [], []
+    rows: list[Row] = []
+    refusals: list[Refusal] = []
     for group, members in groups.items():
-        clusters = []
+        clusters: list[_Cluster] = []
         for f in members:
-            reasons = []
+            reasons: list[tuple[tuple[str, Any, Any], Fact]] = []
             for c in clusters:
                 bad = c.try_add(f)
                 if bad is None:
@@ -969,7 +985,7 @@ def fold(facts, doms):
     return rows, refusals
 
 
-def build_table(entries, allowed, dom):
+def build_table(entries: list[tuple[Cube, Any]], allowed: Sequence[str], dom: Cube) -> Table:
     """A decision table for one property.
 
     ``entries`` is [(cube, value)].  Returns (variables, cases) where cases
@@ -977,19 +993,19 @@ def build_table(entries, allowed, dom):
     value has no variables and one case.  The variables are the smallest
     subset of ``allowed`` that tells every two different values apart.
     """
-    values = []
+    values: list[Any] = []
     for _, v in entries:
         if v not in values:
             values.append(v)
     if len(values) == 1:
         return (), [({}, values[0])]
-    need = set()
+    need: set[frozenset[str]] = set()
     for (ca, va), (cb, vb) in itertools.combinations(entries, 2):
         if va != vb:
             need.add(frozenset(v for v in allowed
                                if v in ca and v in cb and not (ca[v] & cb[v])))
     chosen = _hitting_set(need, allowed)
-    cases = []
+    cases: list[tuple[Cube, Any]] = []
     for value in values:
         conds = [{v: cube[v] for v in chosen if v in cube}
                  for cube, val in entries if val == value]
@@ -997,7 +1013,7 @@ def build_table(entries, allowed, dom):
     return chosen, cases
 
 
-def _hitting_set(need, allowed):
+def _hitting_set(need: set[frozenset[str]], allowed: Sequence[str]) -> tuple[str, ...]:
     """The smallest subset of ``allowed`` meeting every set in ``need``."""
     for size in range(1, len(allowed) + 1):
         for combo in itertools.combinations(allowed, size):
@@ -1006,7 +1022,7 @@ def _hitting_set(need, allowed):
     raise AssertionError("no separating variables: fold() let a conflict in")
 
 
-def table_lookup(table, cube):
+def table_lookup(table: Table, cube: Cube) -> set[Any]:
     """The values a table can give for the states of ``cube``."""
     return {value for cond, value in table[1] if cube_and(cond, cube) is not None}
 
@@ -1014,14 +1030,14 @@ def table_lookup(table, cube):
 class Row:
     """One row: the patterns it folds and everything needed to undo the fold."""
 
-    def __init__(self, group, facts, order, dom):
+    def __init__(self, group: Group, facts: list[Fact], order: list[str], dom: Cube) -> None:
         self.group = group
         self.space, self.map = group[0], group[1]
         self.facts = facts
         self.order = order
         self.dom = dict(dom)
         self.dom[OP_VAR] = frozenset(range(16))
-        self.id = None
+        self.id: int | None = None
         first = facts[0]
         self.family = first.family[0] if first.family else None
         self.cc_source = first.cc_source
@@ -1030,22 +1046,22 @@ class Row:
         self.match = self._match()
         self.tables = self._tables()
 
-    def _match(self):
-        by_op = collections.defaultdict(list)
+    def _match(self) -> collections.OrderedDict[int, list[Cube]]:
+        by_op: collections.defaultdict[int, list[Cube]] = collections.defaultdict(list)
         for f in self.facts:
             for op in f.opcodes:
                 by_op[op].append(f.cube)
         return collections.OrderedDict(
             (op, merge_cubes(by_op[op], self.dom)) for op in sorted(by_op))
 
-    def _tables(self):
-        names = []
+    def _tables(self) -> collections.OrderedDict[str, Table]:
+        names: list[str] = []
         for f in self.facts:
             names += [n for n in f.props if n not in names]
-        tables = collections.OrderedDict()
+        tables: collections.OrderedDict[str, Table] = collections.OrderedDict()
         for name in names:
             kind = prop_kind(name)
-            entries = []
+            entries: list[tuple[Cube, Any]] = []
             for f in self.facts:
                 if name in f.props:
                     entries.append((f.sep, f.props[name]))
@@ -1054,29 +1070,29 @@ class Row:
             tables[name] = build_table(entries, SANCTION.get(kind, ()), self.dom)
         return tables
 
-    def label(self):
+    def label(self) -> str:
         return "%s %s/%d/%02X" % (self.mnemonic, self.space, self.map,
                                   min(self.match))
 
-    def pattern_ids(self):
+    def pattern_ids(self) -> list[int]:
         return [f.id for f in self.facts]
 
-    def sort_key(self):
+    def sort_key(self) -> tuple[int, int, int, int]:
         return (SPACES.index(self.space), self.map, min(self.match),
                 min(self.pattern_ids()))
 
-    def value(self, name):
+    def value(self, name: str) -> Any:
         """The value of a property that is constant in this row."""
         variables, cases = self.tables[name]
         if variables:
             raise KeyError("%s varies in row %s" % (name, self.label()))
         return cases[0][1]
 
-    def values(self, name):
+    def values(self, name: str) -> list[Any]:
         return [v for _, v in self.tables[name][1]]
 
 
-def verify_rows(rows):
+def verify_rows(rows: list[Row]) -> list[str]:
     """Undo every fold: each pattern must come back from its row.
 
     Checks (1) every property table gives exactly the pattern's value for
@@ -1084,7 +1100,7 @@ def verify_rows(rows):
     operand order, (3) the row's merged cubes equal the union of its
     patterns' cubes.  -> error list.
     """
-    errors = []
+    errors: list[str] = []
     for row in rows:
         for f in row.facts:
             errors += _verify_fact(row, f)
@@ -1092,7 +1108,7 @@ def verify_rows(rows):
     return errors
 
 
-def _verify_fact(row, f):
+def _verify_fact(row: Row, f: Fact) -> list[str]:
     out = []
     present = []
     for key in row.order:
@@ -1114,9 +1130,9 @@ def _verify_fact(row, f):
     return out
 
 
-def _verify_match(row):
+def _verify_match(row: Row) -> list[str]:
     out = []
-    by_op = collections.defaultdict(list)
+    by_op: collections.defaultdict[int, list[Cube]] = collections.defaultdict(list)
     for f in row.facts:
         for op in f.opcodes:
             by_op[op].append(f.cube)
@@ -1132,22 +1148,20 @@ def _verify_match(row):
     return out
 
 
-# --------------------------------------------------------------------------
 # row summaries (derived from the tables; convenience for later stages)
-# --------------------------------------------------------------------------
 
-def _values_seen(row, var):
+def _values_seen(row: Row, var: str) -> list[int]:
     """The values of ``var`` the row can match, over all its cubes."""
-    seen = set()
+    seen: set[int] = set()
     for cubes in row.match.values():
         for c in cubes:
             seen |= cube_get(c, var, row.dom)
     return sorted(seen)
 
 
-def fold_summary(row):
+def fold_summary(row: Row) -> dict[str, Any]:
     """What was folded into the row, in the terms of PLAN section 6."""
-    out = collections.OrderedDict()
+    out: dict[str, Any] = collections.OrderedDict()
     mods = _values_seen(row, "mod")
     if not row.value("modrm"):
         out["mod"] = "none"
@@ -1190,11 +1204,9 @@ def fold_summary(row):
     return out
 
 
-# --------------------------------------------------------------------------
 # stage 6: length shapes
-# --------------------------------------------------------------------------
 
-def imm_class(fact, mode):
+def imm_class(fact: Fact, mode: int) -> int:
     """PLAN 5.4 immediate class of a pattern in one CPU mode.
 
     A relative branch that XED writes as BRDISPz outside 64-bit mode and as
@@ -1213,7 +1225,7 @@ def imm_class(fact, mode):
     return IMM_CLASS[kind]
 
 
-def _modes_of(cube):
+def _modes_of(cube: Cube) -> list[int]:
     return [MODES[m] for m in range(3)
             if cube.get("ma") is None or cube["ma"] & {m * 2, m * 2 + 1}]
 
@@ -1221,12 +1233,12 @@ def _modes_of(cube):
 class Shape(collections.namedtuple("Shape", "modrm imm special")):
     """ModRM presence, immediate class and a special-shape tag."""
 
-    def text(self):
+    def text(self) -> str:
         s = ("M" if self.modrm else "-") + ":" + IMM_CLASS_NAMES[self.imm]
         return s + ("!" + self.special if self.special else "")
 
 
-def fact_shape(fact, mode):
+def fact_shape(fact: Fact, mode: int) -> Shape:
     special = None
     if fact.p["amd3dnow"]:
         special = "opcode-after-modrm"
@@ -1235,7 +1247,7 @@ def fact_shape(fact, mode):
     return Shape(fact.p["modrm"], imm_class(fact, mode), special)
 
 
-def _group3(by_shape):
+def _group3(by_shape: dict[Shape, list[Cube]]) -> tuple[Shape, list[int]] | None:
     """Recognise "immediate only for some /digits": -> class 13 / 14 or None."""
     if len(by_shape) != 2:
         return None
@@ -1250,7 +1262,7 @@ def _group3(by_shape):
     return Shape(True, 13 if sb.imm == 1 else 14, None), sorted(regs_b)
 
 
-def cell_shapes(rows):
+def cell_shapes(rows: list[Row]) -> collections.OrderedDict[Cell, dict[int, Entry]]:
     """Per (space, map, opcode, mode): the shape, or how the rows disagree.
 
     -> {cell: {mode: entry}} with entry = dict(kind, shape, detail, rows):
@@ -1258,13 +1270,14 @@ def cell_shapes(rows):
     immediate exists only for some /digit values) or "slow" (the rows
     disagree in another way; ``detail`` lists shape -> separating bits).
     """
-    cells = collections.defaultdict(lambda: collections.defaultdict(list))
+    cells: collections.defaultdict[Cell, collections.defaultdict[int, list[tuple[Row, Fact]]]] = \
+        collections.defaultdict(lambda: collections.defaultdict(list))
     for row in rows:
         for f in row.facts:
             for op in f.opcodes:
                 for mode in _modes_of(f.cube):
                     cells[(row.space, row.map, op)][mode].append((row, f))
-    out = collections.OrderedDict()
+    out: collections.OrderedDict[Cell, dict[int, Entry]] = collections.OrderedDict()
     for cell in sorted(cells, key=cell_sort_key):
         out[cell] = collections.OrderedDict(
             (mode, _cell_entry(cells[cell][mode], mode))
@@ -1272,8 +1285,8 @@ def cell_shapes(rows):
     return out
 
 
-def _cell_entry(members, mode):
-    by_shape = collections.defaultdict(list)
+def _cell_entry(members: list[tuple[Row, Fact]], mode: int) -> Entry:
+    by_shape: collections.defaultdict[Shape, list[Cube]] = collections.defaultdict(list)
     for _, f in members:
         by_shape[fact_shape(f, mode)].append(f.cube)
     row_ids = sorted({row.id for row, _ in members})
@@ -1290,11 +1303,11 @@ def _cell_entry(members, mode):
                 detail=_slow_detail(by_shape, members[0][0].dom))
 
 
-def _slow_detail(by_shape, dom):
+def _slow_detail(by_shape: dict[Shape, list[Cube]], dom: Cube) -> str:
     """Name the bits that select between the shapes of a disagreeing cell."""
     entries = [(c, s) for s, cubes in by_shape.items() for c in cubes]
     variables = sorted({v for c, _ in entries for v in c})
-    need = set()
+    need: set[frozenset[str]] = set()
     for (ca, sa), (cb, sb) in itertools.combinations(entries, 2):
         if sa != sb:
             need.add(frozenset(v for v in variables
@@ -1309,9 +1322,9 @@ def _slow_detail(by_shape, dom):
     return "by " + ",".join(chosen) + ": " + "; ".join(parts)
 
 
-def slow_kinds(shapes):
+def slow_kinds(shapes: dict[Cell, dict[int, Entry]]) -> collections.OrderedDict[str, int]:
     """Number the distinct slow-cell descriptions.  -> {detail: kind id}."""
-    kinds = collections.OrderedDict()
+    kinds: collections.OrderedDict[str, int] = collections.OrderedDict()
     for modes in shapes.values():
         for entry in modes.values():
             if entry["kind"] == "slow" and entry["detail"] not in kinds:
@@ -1319,7 +1332,8 @@ def slow_kinds(shapes):
     return kinds
 
 
-def map_uniformity(shapes):
+def map_uniformity(shapes: dict[Cell, dict[int, Entry]]
+                   ) -> collections.OrderedDict[tuple[str, int], dict[str, Entry]]:
     """Per (space, map, mode group): is one shape enough for the whole map?
 
     Mode groups are "16/32" and "64" (the two map-0 ``lt`` rows of the
@@ -1327,7 +1341,7 @@ def map_uniformity(shapes):
     exceptions)}} where exceptions lists (opcode, text) of the cells whose
     shape is not the map's most common one.
     """
-    out = collections.OrderedDict()
+    out: collections.OrderedDict[tuple[str, int], dict[str, Entry]] = collections.OrderedDict()
     for (space, mapno, op), modes in shapes.items():
         for group, entry in _mode_groups(modes).items():
             slot = out.setdefault((space, mapno), collections.OrderedDict()) \
@@ -1339,9 +1353,9 @@ def map_uniformity(shapes):
     return out
 
 
-def _mode_groups(modes):
+def _mode_groups(modes: dict[int, Entry]) -> collections.OrderedDict[str, Entry]:
     """Collapse the per-mode entries of a cell to the groups 16/32 and 64."""
-    out = collections.OrderedDict()
+    out: collections.OrderedDict[str, Entry] = collections.OrderedDict()
     low = [modes[m] for m in (16, 32) if m in modes]
     if low:
         same = all(_entry_text(e) == _entry_text(low[0]) for e in low)
@@ -1354,7 +1368,7 @@ def _mode_groups(modes):
     return out
 
 
-def _entry_text(entry):
+def _entry_text(entry: Entry) -> str:
     if entry["kind"] == "uniform":
         return entry["shape"].text()
     if entry["kind"] == "group3":
@@ -1362,7 +1376,7 @@ def _entry_text(entry):
     return "slow: " + entry["detail"]
 
 
-def _summarise_map(slot):
+def _summarise_map(slot: Entry) -> None:
     counts = collections.Counter(_entry_text(e) for _, e in slot["cells"])
     dominant = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
     slot["dominant"] = dominant
@@ -1372,49 +1386,47 @@ def _summarise_map(slot):
     slot["uniform"] = not slot["exceptions"]
 
 
-# --------------------------------------------------------------------------
 # the model
-# --------------------------------------------------------------------------
 
 class Model:
     """Everything stages 2 to 6 produce.  ``errors`` empty means success."""
 
-    def __init__(self):
-        self.errors = []
-        self.warnings = []
-        self.features = None
-        self.names = None
-        self.ids = []
-        self.facts = []
-        self.dropped = []
-        self.rows = []
-        self.refusals = []
-        self.shapes = {}
-        self.slow = {}
-        self.maps = {}
-        self.ledger = []
-        self.timing = collections.OrderedDict()
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+        self.features: Features | None = None
+        self.names: Names | None = None
+        self.ids: list[str] = []
+        self.facts: list[Fact] = []
+        self.dropped: list[tuple[int, str]] = []
+        self.rows: list[Row] = []
+        self.refusals: list[Refusal] = []
+        self.shapes: dict[Cell, dict[int, Entry]] = {}
+        self.slow: dict[str, int] = {}
+        self.maps: dict[tuple[str, int], dict[str, Entry]] = {}
+        self.ledger: list[tuple[int, str, int | None, str]] = []
+        self.timing: collections.OrderedDict[str, float] = collections.OrderedDict()
 
-    def fail(self, stage, messages):
+    def fail(self, stage: str, messages: Iterable[str]) -> None:
         self.errors += ["[%s] %s" % (stage, m) for m in messages]
 
-    def cells(self):
+    def cells(self) -> collections.defaultdict[Cell, list[Row]]:
         """(space, map, opcode) -> rows of that cell, in row order."""
-        out = collections.defaultdict(list)
+        out: collections.defaultdict[Cell, list[Row]] = collections.defaultdict(list)
         for row in self.rows:
             for op in row.match:
                 out[(row.space, row.map, op)].append(row)
         return out
 
 
-def cell_kind(rows_in_cell, op):
+def cell_kind(rows_in_cell: list[Row], op: int) -> str:
     """"one" row, a pure "/digit" group (ModRM.reg alone picks the row), or
     "multi" (more filters are needed)."""
     if len(rows_in_cell) == 1:
         return "one"
-    seen = set()
+    seen: set[int] = set()
     for row in rows_in_cell:
-        regs = set()
+        regs: set[int] = set()
         for cube in row.match[op]:
             regs |= cube.get("reg", row.dom["reg"])
         if seen & regs:
@@ -1423,16 +1435,17 @@ def cell_kind(rows_in_cell, op):
     return "digit"
 
 
-def number_rows(rows):
+def number_rows(rows: list[Row]) -> None:
     """Cell-major numbering: by space, map, lowest opcode, first pattern."""
     rows.sort(key=Row.sort_key)
     for i, row in enumerate(rows):
         row.id = i
 
 
-def build_ledger(db, rows, dropped):
+def build_ledger(db: Database, rows: list[Row],
+                 dropped: list[tuple[int, str]]) -> list[tuple[int, str, int | None, str]]:
     """One line per XED pattern: (pattern id, class, row id or None, reason)."""
-    where = {}
+    where: dict[int, int | None] = {}
     for row in rows:
         for f in row.facts:
             if f.id in where:
@@ -1449,7 +1462,7 @@ def build_ledger(db, rows, dropped):
     return ledger
 
 
-def check_names(model):
+def check_names(model: Model) -> list[str]:
     """Stage 5 checks on the finished rows.  -> error list."""
     errors = []
     if len(model.ids) >= 4096:
@@ -1473,7 +1486,8 @@ def check_names(model):
     return errors
 
 
-def build(db, features_path, names_path, clock=None):
+def build(db: Database, features_path: str, names_path: str,
+          clock: Callable[[str], None] | None = None) -> Model:
     """Run stages 2 to 6 on a parsed database.  -> Model."""
     tick = clock or (lambda label: None)
     m = Model()

@@ -8,8 +8,6 @@
  */
 #include "../dizam.h"
 
-/* ---------------------------------------------------------------- dz_enc */
-
 int bv_enc0(void *dst, dz_usize cap)
 {
 	return dz_enc(dst, cap, DZ_64, DZ_MN_RET);
@@ -43,7 +41,7 @@ int bv_enc2_ptr(void *dst, dz_usize cap, dz_i32 disp)
 int bv_enc2_mem_seg(void *dst, dz_usize cap, dz_u32 scale, dz_i32 disp)
 {
 	return dz_enc(dst, cap, DZ_64, DZ_MN_MOV, DZ_RAX,
-	              dz_seg(dz_mem(8, DZ_RBX, DZ_RCX, scale, disp), DZ_GS));
+		      dz_seg(dz_mem(8, DZ_RBX, DZ_RCX, scale, disp), DZ_GS));
 }
 
 int bv_enc2_none(void *dst, dz_usize cap)
@@ -59,16 +57,14 @@ int bv_enc2_a32(void *dst, dz_usize cap)
 int bv_enc3_bcst(void *dst, dz_usize cap)
 {
 	return dz_enc(dst, cap, DZ_64, DZ_MN_VADDPS | DZ_MASK(1), DZ_ZMM0, DZ_ZMM1,
-	              dz_bcst(dz_ptr(4, DZ_RAX, 0)));
+		      dz_bcst(dz_ptr(4, DZ_RAX, 0)));
 }
 
 int bv_enc5(void *dst, dz_usize cap)
 {
-	return dz_enc(dst, cap, DZ_64, DZ_MN_VPERMIL2PS, DZ_XMM0, DZ_XMM1, DZ_XMM2,
-	              DZ_XMM3, dz_imm(2));
+	return dz_enc(dst, cap, DZ_64, DZ_MN_VPERMIL2PS, DZ_XMM0, DZ_XMM1, DZ_XMM2, DZ_XMM3,
+		      dz_imm(2));
 }
-
-/* ------------------------------------------------------------- dz_enc_at */
 
 int bv_enc_at0(void *dst, dz_usize cap, dz_u64 addr)
 {
@@ -93,10 +89,8 @@ int bv_enc_at3(void *dst, dz_usize cap, dz_u64 addr, dz_i64 v)
 int bv_enc_at5(void *dst, dz_usize cap, dz_u64 addr)
 {
 	return dz_enc_at(dst, cap, DZ_64, addr, DZ_MN_VPERMIL2PS, DZ_XMM0, DZ_XMM1,
-	                 dz_ptr(16, DZ_RSP, 32), DZ_XMM3, dz_imm(1));
+			 dz_ptr(16, DZ_RSP, 32), DZ_XMM3, dz_imm(1));
 }
-
-/* --------------------------------------------------------------- dz_emit */
 
 int bv_emit0(struct dz_asm *as)
 {
@@ -126,5 +120,5 @@ int bv_emit3(struct dz_asm *as, dz_i64 v)
 int bv_emit5(struct dz_asm *as)
 {
 	return dz_emit(as, DZ_MN_VPERMIL2PS, DZ_XMM0, DZ_XMM1, DZ_XMM2,
-	               dz_bcst(dz_ptr(16, DZ_RAX, 0)), dz_imm(3));
+		       dz_bcst(dz_ptr(16, DZ_RAX, 0)), dz_imm(3));
 }

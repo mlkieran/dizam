@@ -36,8 +36,8 @@
 #define DZ_IMPLEMENTATION
 #include "../dizam.h"
 
-#define PAD	64
-#define RUNS	5
+#define PAD  64
+#define RUNS 5
 
 #ifndef DEC_FLAGS
 #define DEC_FLAGS "?"
@@ -236,9 +236,8 @@ static void time_sweep(int k, const char *name)
 		t[i] = now() - t0;
 	}
 	m = median(t);
-	printf("%-11s sweep  %9lu insns  %6.2f ns/insn  %7.1f MB/s  (min %.2f max %.2f)\n",
-	       name, cnt, m * 1e9 / cnt, ncode / m / 1e6, t[0] * 1e9 / cnt,
-	       t[RUNS - 1] * 1e9 / cnt);
+	printf("%-11s sweep  %9lu insns  %6.2f ns/insn  %7.1f MB/s  (min %.2f max %.2f)\n", name,
+	       cnt, m * 1e9 / cnt, ncode / m / 1e6, t[0] * 1e9 / cnt, t[RUNS - 1] * 1e9 / cnt);
 }
 
 static void time_rows(int k, const char *name)
@@ -253,8 +252,8 @@ static void time_rows(int k, const char *name)
 		t[i] = now() - t0;
 	}
 	m = median(t) / reps;
-	printf("%-11s rows   %9zu insns  %6.2f ns/insn  %7.1f MB/s\n", name, nrow,
-	       m * 1e9 / nrow, nrowb / m / 1e6);
+	printf("%-11s rows   %9zu insns  %6.2f ns/insn  %7.1f MB/s\n", name, nrow, m * 1e9 / nrow,
+	       nrowb / m / 1e6);
 }
 
 #ifdef DEC_HDE
@@ -286,7 +285,8 @@ static void hde_agree(void)
 		}
 	}
 	printf("hde64 vs dz_len, sweep: %lu starts, %lu lengths differ (%lu VEX/EVEX/XOP, "
-	       "%lu legacy 0F38/0F3A), hde F_ERROR on %lu\n", starts, diff, vex, map3, herr);
+	       "%lu legacy 0F38/0F3A), hde F_ERROR on %lu\n",
+	       starts, diff, vex, map3, herr);
 	for (i = 0; i < nrow; i++) {
 		if ((row_mode[i] & 3) != DZ_64)
 			continue;

@@ -61,10 +61,14 @@ the byte that decided it).
 5. DZ_F_NO_HINTS also acts as DZ_F_NO_CET and cancels DZ_F_MPX (the
    ``implies`` list of rows.json).
 """
+from __future__ import annotations
+
 import collections
 import json
 import os
 import sys
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 DZ_16, DZ_32, DZ_64 = 0, 1, 2
 FLAG = collections.OrderedDict((
@@ -88,7 +92,7 @@ Shape = collections.namedtuple("Shape", "modrm imm special")
 # "3dnow" (the opcode byte follows the ModRM bytes)
 
 
-def imm_len(ic, mode, o66, w, a67, amd):
+def imm_len(ic: int, mode: int, o66: int, w: int, a67: int, amd: int) -> int:
     """Byte length of immediate class ``ic`` (PLAN 5.4).
 
     ``o66`` is the operand-size prefix (66, or pp = 66 under VEX / EVEX),
@@ -131,7 +135,7 @@ def imm_len(ic, mode, o66, w, a67, amd):
     raise ValueError(ic)
 
 
-def modrm_len(modrm, sib, a16):
+def modrm_len(modrm: int, sib: int, a16: bool) -> int:
     """Bytes of ModRM + SIB + displacement."""
     mod, rm = modrm >> 6, modrm & 7
     if mod == 3:
@@ -152,7 +156,7 @@ class _Row:
     __slots__ = ("form", "mnem", "cc", "modrm", "imm", "special", "cubes",
                  "modes", "name")
 
-    def __init__(self, j, ids, var_index):
+    def __init__(self, j: dict[str, Any], ids: list[str], var_index: dict[str, int]) -> None:
         self.form = j["form"]
         self.name = j["mnemonic"]
         self.mnem = ids.index(j["mnemonic"])
@@ -164,8 +168,9 @@ class _Row:
             raise ValueError("row %d: mod_ignored varies" % j["id"])
         self.special = ("3dnow" if (j["space"], j["map"]) == ("legacy", 15)
                         else "one-byte" if ignored["is"] else None)
-        self.cubes = {}       # opcode -> [((var index, value bit mask), ...)]
-        self.modes = {}       # opcode -> set of DZ_16 / DZ_32 / DZ_64
+        # opcode -> [((var index, value bit mask), ...)]
+        self.cubes: dict[int, list[tuple[tuple[int, int], ...]]] = {}
+        self.modes: dict[int, set[int]] = {}   # opcode -> set of DZ_16 / DZ_32 / DZ_64
         for m in j["match"]:
             comp = []
             modes = set()
@@ -181,10 +186,10 @@ class _Row:
                 self.cubes[op] = comp
                 self.modes[op] = modes
 
-    def shape(self, mode):
+    def shape(self, mode: int) -> Shape:
         return Shape(self.modrm, self.imm[(16, 32, 64)[mode]], self.special)
 
-    def shapes(self, modes):
+    def shapes(self, modes: Iterable[int]) -> set[Shape]:
         return {Shape(self.modrm, self.imm[(16, 32, 64)[m]], self.special)
                 for m in modes if (16, 32, 64)[m] in self.imm}
 
@@ -196,7 +201,7 @@ VARS = ("ma", "mod", "reg", "rm", "w", "p66", "rep", "rex2", "b3", "b4",
 class RefDec:
     """The reference decoder.  ``rows`` is a path or the parsed rows.json."""
 
-    def __init__(self, rows="build/rows.json"):
+    def __init__(self, rows: str | dict[str, Any] = "build/rows.json") -> None:
         if isinstance(rows, str):
             with open(rows, encoding="utf-8") as f:
                 rows = json.load(f)
@@ -208,9 +213,10 @@ class RefDec:
         self.vars = VARS + tuple("f." + n for n in self.fnames)
         vi = {v: i for i, v in enumerate(self.vars)}
         self.vi = vi
-        self.cells = collections.defaultdict(list)
-        self.maps = set()
-        self.by_form = {}
+        self.cells: collections.defaultdict[tuple[str, int, int], list[_Row]] = \
+            collections.defaultdict(list)
+        self.maps: set[tuple[str, int]] = set()
+        self.by_form: dict[int, _Row] = {}
         for j in rows["rows"]:
             row = _Row(j, self.ids, vi)
             self.by_form[row.form] = row
@@ -219,29 +225,30 @@ class RefDec:
                 self.cells[(j["space"], j["map"], op)].append(row)
         self.implies = [tuple(i) for i in meta.get("implies", [])]
         # per cell: which feature variables its cubes read, and whether mode
-        self.cell_feats, self.cell_ma = {}, {}
+        self.cell_feats: dict[tuple[str, int, int], list[int]] = {}
+        self.cell_ma: dict[tuple[str, int, int], bool] = {}
         for cell, rws in self.cells.items():
             used = {i for r in rws for c in r.cubes[cell[2]] for i, _ in c}
             self.cell_feats[cell] = sorted(i for i in used if i >= len(VARS))
             self.cell_ma[cell] = vi["ma"] in used
-        self.uniform = {}
+        self.uniform: dict[tuple[str, int], Shape] = {}
         for sm in self.maps:
-            shapes = set()
+            shapes: set[Shape] = set()
             for cell, rws in self.cells.items():
                 if cell[:2] == sm:
                     for r in rws:
                         shapes |= r.shapes(r.modes[cell[2]])
             if len(shapes) == 1 and sm not in (("legacy", 0), ("legacy", 1)):
                 self.uniform[sm] = shapes.pop()
-        self._fcache = {}
+        self._fcache: dict[int, tuple[int, ...]] = {}
 
-    # -- feature flags ----------------------------------------------------
-    def features(self, flags):
+    # feature flags
+    def features(self, flags: int) -> tuple[int, ...]:
         """Mode-word flags -> tuple of feature values in ``self.fnames``
         order, with the imply rules applied."""
         key = flags & 0x3F900
         if key not in self._fcache:
-            f = {}
+            f: dict[str, int] = {}
             for name in self.fnames:
                 readme, default = self.meta["flags"][name]
                 f[name] = default ^ int(bool(flags & FLAG[readme]))
@@ -251,7 +258,7 @@ class RefDec:
             self._fcache[key] = tuple(f[n] for n in self.fnames)
         return self._fcache[key]
 
-    def _feature_choices(self, idxs):
+    def _feature_choices(self, idxs: list[int]) -> list[list[tuple[int, int]]]:
         """Every reachable assignment of the feature variables ``idxs``."""
         out = []
         names = [self.vars[i][2:] for i in idxs]
@@ -265,9 +272,9 @@ class RefDec:
                 out.append([(i, f[self.vars[i][2:]]) for i in idxs])
         return out
 
-    # -- matching ---------------------------------------------------------
+    # matching
     @staticmethod
-    def _match(rows, op, st):
+    def _match(rows: Iterable[_Row], op: int, st: Sequence[int]) -> _Row | None:
         for row in rows:
             for cube in row.cubes[op]:
                 for i, mask in cube:
@@ -277,7 +284,8 @@ class RefDec:
                     return row
         return None
 
-    def _error(self, cell, rows, st):
+    def _error(self, cell: tuple[str, int, int], rows: Iterable[_Row],
+               st: Sequence[int]) -> int:
         """Why no row of a populated cell matches ``st``."""
         op = cell[2]
         feats = self._feature_choices(self.cell_feats[cell])
@@ -299,17 +307,18 @@ class RefDec:
                         return ERR_UD_MODE
         return ERR_UD_FILTER
 
-    # -- structure of a cell when no row matches ----------------------------
-    def _cell_shape(self, cell, mode, st):
+    # structure of a cell when no row matches
+    def _cell_shape(self, cell: tuple[str, int, int], mode: int,
+                    st: Sequence[int]) -> Shape | int:
         """-> Shape, or the DZ_ERR_* of a cell without structure."""
         space, mapno, op = cell
-        rows = self.cells.get(cell, ())
+        rows: Sequence[_Row] = self.cells.get(cell, ())
         if (space, mapno) == ("legacy", 0):
             group = (DZ_64,) if mode == DZ_64 else (DZ_16, DZ_32)
             cand = [r for r in rows if r.modes[op] & set(group)]
             if not cand:
                 return ERR_UD_MODE if rows else ERR_UD_OPCODE
-            shapes = set()
+            shapes: set[Shape] = set()
             for r in cand:
                 shapes |= r.shapes(r.modes[op] & set(group))
         else:
@@ -333,7 +342,7 @@ class RefDec:
         # the rows disagree: follow the one variable that decides
         for var in ("reg", "f.amd", "rex2"):
             i = self.vi[var]
-            got = set()
+            got: set[Shape] = set()
             for r in cand:
                 for cube in r.cubes[op]:
                     if all(mask >> st[j] & 1 for j, mask in cube if j == i):
@@ -347,15 +356,15 @@ class RefDec:
             return Shape(True, 10 if pp in (1, 3) else 0, None)
         raise ValueError("cell %s: no rule for shapes %s" % (cell, shapes))
 
-    # -- the decoder --------------------------------------------------------
-    def decode(self, data, mode, flags=0):
+    # the decoder
+    def decode(self, data: bytes, mode: int, flags: int = 0) -> Result:
         avail = len(data)
         if not avail:
             return Result(E_TRUNC, 0, ERR_TRUNC, 0, 0)
         buf = bytes(data) + bytes(24)
         m64 = mode == DZ_64
 
-        def invalid(used, err):
+        def invalid(used: int, err: int) -> Result:
             if used > avail:
                 return Result(E_TRUNC, 0, ERR_TRUNC, 0, 0)
             return Result(E_INVALID, 0, err, 0, 0)
@@ -363,7 +372,7 @@ class RefDec:
         # 1. prefixes
         i = 0
         pfx = 0
-        rex = None
+        rex: int | None = None
         while True:
             if i >= 15:
                 if avail < 15:
@@ -481,7 +490,7 @@ class RefDec:
               p66, rep, rex2, b3, b4, pfx >> 2 & 1, pp, ll, eb, aaa, z, u,
               v4) + self.features(flags)
         cell = (space, mapno, op)
-        rows = self.cells.get(cell, ())
+        rows: Sequence[_Row] = self.cells.get(cell, ())
         row = self._match(rows, op, st)
 
         # 4. structure and length
@@ -490,9 +499,10 @@ class RefDec:
         elif mapno == 15:
             shape = Shape(True, 0, "3dnow")
         else:
-            shape = self._cell_shape(cell, mode, st)
-            if not isinstance(shape, Shape):
-                return invalid(i + 1, shape)
+            found = self._cell_shape(cell, mode, st)
+            if not isinstance(found, Shape):
+                return invalid(i + 1, found)
+            shape = found
         n = mo
         if shape.special == "one-byte":
             n += 1
@@ -522,7 +532,7 @@ class RefDec:
         return Result(n, n, row.form, mnem, pfx)
 
 
-def parse_flags(text):
+def parse_flags(text: str) -> int:
     """"AMD,NO_APX" -> mode-word flag bits."""
     out = 0
     for name in filter(None, text.replace("|", ",").split(",")):
@@ -531,25 +541,40 @@ def parse_flags(text):
     return out
 
 
-def main(argv):
-    rows, mode, flags, items = "build/rows.json", DZ_64, 0, []
+def main(argv: list[str]) -> int:
+    rows, mode, flags = "build/rows.json", DZ_64, 0
+    items: list[str] = []
     args = argv[1:]
     while args:
         a = args.pop(0)
-        if a == "--rows":
-            rows = args.pop(0)
-        elif a == "--mode":
-            mode = {"16": DZ_16, "32": DZ_32, "64": DZ_64}[args.pop(0)]
-        elif a == "--flags":
-            flags = parse_flags(args.pop(0))
-        else:
-            items.append(a)
+        try:
+            if a == "--rows":
+                rows = args.pop(0)
+            elif a == "--mode":
+                mode = {"16": DZ_16, "32": DZ_32, "64": DZ_64}[args.pop(0)]
+            elif a == "--flags":
+                flags = parse_flags(args.pop(0))
+            else:
+                items.append(a)
+        except (IndexError, KeyError) as e:
+            print("dz_refdec: %s needs a value (mode 16, 32 or 64; flags DZ_F_* names): %s"
+                  % (a, e), file=sys.stderr)
+            return 2
     if not items:
         print(__doc__.split("\n\n")[1])
         return 2
-    dec = RefDec(rows)
+    try:
+        dec = RefDec(rows)
+    except (OSError, ValueError) as e:
+        print("dz_refdec: %s: %s" % (rows, e), file=sys.stderr)
+        return 1
     for item in items:
-        r = dec.decode(bytes.fromhex(item), mode, flags)
+        try:
+            code = bytes.fromhex(item)
+        except ValueError:
+            print("dz_refdec: %r is not a hex byte string" % item, file=sys.stderr)
+            return 1
+        r = dec.decode(code, mode, flags)
         what = dec.ids[r.mnem] if r.mnem else "error row %d" % r.row
         print("%-32s ret %d len %d row %d %s pfx %04X" % (
             item, r.ret, r.len, r.row, what, r.pfx))

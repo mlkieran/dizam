@@ -31,6 +31,8 @@ are listed one by one in the output file; an objdump length that differs
 fails the run unless the sample falls in one of the adjudicated classes of
 ``OBJDUMP_CLASSES`` (each is explained there).
 """
+from __future__ import annotations
+
 import argparse
 import collections
 import importlib.util
@@ -44,10 +46,14 @@ import sys
 import tempfile
 import time
 import zlib
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(ROOT, "tools"))
+HERE = Path(os.path.abspath(__file__)).parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "tools"))
 import dz_refdec   # noqa: E402
 import dz_tabs     # noqa: E402
 
@@ -62,15 +68,21 @@ LONG = Result(E_LONG, 0, 2, 0, 0)
 FILLER = bytes((0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF1, 0x23, 0x45,
                 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x13, 0x24, 0x35, 0x46, 0x57))
 
+Row = dict[str, Any]
+Fast = tuple[int, int, int, int, int, int]
+Slow = tuple[int, int, int, int, int, int, int, int]
 
-# --------------------------------------------------------------------------
+
+class CheckError(Exception):
+    """A tool this check runs failed."""
+
+
 # the table-driven decoder
-# --------------------------------------------------------------------------
 
 class TabDec:
     """The decoder the C will be: every decision comes from the arrays."""
 
-    def __init__(self, header):
+    def __init__(self, header: str) -> None:
         with open(header, encoding="utf-8") as f:
             self.D, A = dz_tabs.parse(f.read())
         D = self.D
@@ -79,14 +91,14 @@ class TabDec:
         self.sel, self.cls, self.rv, self.vp = A["sel"], A["cls"], A["rv"], A["vp"]
         self.rcp, self.rsh = A["rcp"], A["rsh"]
 
-        def bits(table, width, index):
+        def bits(table: Sequence[int], width: int, index: int) -> int:
             bit = index * width
             word = int.from_bytes(bytes(table[bit >> 3:(bit >> 3) + 4]), "little")
             return word >> (bit & 7) & ((1 << width) - 1)
 
         # unpack the bit-packed tables once, with the C's read formula;
         # width 0: a natural-width array, read as it stands
-        def unpack(name, width):
+        def unpack(name: str, width: int) -> list[int]:
             t = A[name]
             if not width:
                 return list(t)
@@ -103,8 +115,8 @@ class TabDec:
         self.modeb = D["DZ__FW_MODE"]
         self.esc_legacy = D["DZ__LT_ESC_LEGACY"]
 
-    # -- PLAN 7.2, literally ------------------------------------------------
-    def fast(self, buf, avail, mode):
+    # PLAN 7.2, literally
+    def fast(self, buf: bytes, avail: int, mode: int) -> Fast | None:
         """dz_len's hot path.  -> None when it hands over to the slow path,
         else (n or DZ_E_TRUNC, sk, esc, pfx word, ext, x)."""
         lt = self.lt
@@ -146,15 +158,15 @@ class TabDec:
             pfx |= 0x100
         return (n if n <= avail else E_TRUNC), sk, esc, pfx, e, x
 
-    # -- PLAN 7.3 -------------------------------------------------------------
-    def slow(self, buf, avail, mode):
+    # PLAN 7.3
+    def slow(self, buf: bytes, avail: int, mode: int) -> Result | Slow:
         """dz__parse.  -> Result on an error without identification, else
         (n, opcode offset, space, map, pfx word, ext, x, special kind)."""
         lt, D = self.lt, self.D
         m64 = mode >> 1 & 1
         row0 = m64 << 8
 
-        def invalid(used, err):
+        def invalid(used: int, err: int) -> Result:
             return TRUNC if used > avail else Result(E_INVALID, 0, err, 0, 0)
 
         i = 0
@@ -288,14 +300,15 @@ class TabDec:
             return TRUNC
         return n, i, space, mp, pfx, e, x, special
 
-    def _shape(self, space, mp, op, m64):
+    def _shape(self, space: int, mp: int, op: int, m64: int) -> int:
         code = self.sm[space << 4 | mp] & 0xFF
         if 0x20 <= code < 0x80:
             return self.lt[(code - 0x20 + (m64 if space | mp == 0 else 0)) * 256 + op]
         return code
 
-    # -- PLAN 7.4, with the two-probe selector ----------------------------------
-    def identify(self, buf, mode, n, i, space, mp, pfx, e, x):
+    # PLAN 7.4, with the two-probe selector
+    def identify(self, buf: bytes, mode: int, n: int, i: int, space: int, mp: int, pfx: int,
+                 e: int, x: int) -> tuple[int, int]:
         """-> (row or error row, mnemonic id)."""
         m64 = mode >> 1 & 1
         op = x & 0xFF
@@ -344,14 +357,14 @@ class TabDec:
             mnem += ((e >> 24 & 15) ^ 8) if c >> 5 & 7 == 4 else op & 15
         return row, mnem
 
-    def _probe(self, shape, fw):
+    def _probe(self, shape: int, fw: int) -> int:
         s = self.shp[shape]
         r = s & self.rcp_mask
         return self.sel[(s >> self.D["DZ__RCP_BITS"])
                         + (((fw & self.rcp[2 * r]) * self.rcp[2 * r + 1] & M32)
                            >> self.rsh[r])]
 
-    def length(self, data, mode):
+    def length(self, data: bytes, mode: int) -> int:
         """dz_len: the length or a DZ_E_* code."""
         avail = len(data)
         if not avail:
@@ -363,7 +376,7 @@ class TabDec:
         s = self.slow(buf, avail, mode)
         return s.ret if isinstance(s, Result) else s[0]
 
-    def decode(self, data, mode, check_tiers=False):
+    def decode(self, data: bytes, mode: int, check_tiers: bool = False) -> Result:
         """dz_decode.  With ``check_tiers`` the slow path also runs where
         the fast path answered, and the two must agree."""
         avail = len(data)
@@ -397,16 +410,14 @@ class TabDec:
         return Result(n, n, row, mnem, pfx)
 
 
-# --------------------------------------------------------------------------
 # byte encodings from row cubes (test (a))
-# --------------------------------------------------------------------------
 
 _DEFAULT = dict(reg=0, rm=0, w=0, p66=0, rep=0, rex2=0, b3=0, b4=0, lock=0,
                 pp=0, ll=0, b=0, aaa=0, z=0, u=1, v4=1)
 _README_BIT = dz_refdec.FLAG
 
 
-def _mode_word(db, st, mode):
+def _mode_word(db: dict[str, Any], st: dict[str, int], mode: int) -> int:
     word = mode
     for name, (readme, default) in db["meta"]["flags"].items():
         if st["f." + name] != default:
@@ -414,7 +425,8 @@ def _mode_word(db, st, mode):
     return word
 
 
-def _states(db, row, cube, mode):
+def _states(db: dict[str, Any], row: Row, cube: dict[str, list[int]],
+            mode: int) -> Iterator[dict[str, int]]:
     """Reachable states of one cube in one CPU mode (a few per cube)."""
     ma = cube.get("ma", list(range(6)))
     if mode * 2 in ma:
@@ -451,10 +463,10 @@ def _states(db, row, cube, mode):
         yield dict(st, mod=mod)
 
 
-def _encode(row, st, op):
+def _encode(row: Row, st: dict[str, int], op: int) -> Iterator[bytes]:
     """Byte strings (without trailing filler) that put ``st`` on the wire."""
     space, mp = row["space"], row["map"]
-    pre = [0x67] if st["ma"] & 1 else []
+    pre: list[int] = [0x67] if st["ma"] & 1 else []
     modrm = [st["mod"] << 6 | st["reg"] << 3 | st["rm"]] \
         if row["shape"]["modrm"] else []
     if space == "legacy":
@@ -464,7 +476,7 @@ def _encode(row, st, op):
             pre.append(0xF0 | st["rep"])
         if st["rex2"]:
             pre += [0xD5, mp << 7 | st["b4"] << 4 | st["w"] << 3 | st["b3"]]
-            esc = []
+            esc: list[int] = []
         else:
             if st["w"] or st["b3"]:
                 pre.append(0x40 | st["w"] << 3 | st["b3"])
@@ -490,10 +502,12 @@ def _encode(row, st, op):
         yield bytes(pre + [0xC5, 0x80 | p1]) + tail
 
 
-def row_vectors(db):
+def row_vectors(db: dict[str, Any]
+                ) -> tuple[list[tuple[bytes, int, int]], set[tuple[int, int]]]:
     """[(bytes + filler, mode word, form)] and the (form, mode) pairs that
     should be covered."""
-    out, want = [], set()
+    out: list[tuple[bytes, int, int]] = []
+    want: set[tuple[int, int]] = set()
     for row in db["rows"]:
         for m in row["match"]:
             for cube in m["cubes"]:
@@ -507,33 +521,32 @@ def row_vectors(db):
     return out, want
 
 
-# --------------------------------------------------------------------------
 # workers
-# --------------------------------------------------------------------------
 
-_REF = _TAB = None
+_REF: dz_refdec.RefDec | None = None
+_TAB: TabDec | None = None
 
 
-def _init(header, rows):
+def _init(header: str, rows: str) -> None:
     global _REF, _TAB
     _REF = dz_refdec.RefDec(rows)
     _TAB = TabDec(header)
 
 
-def _both(data, word):
+def _both(data: bytes, word: int) -> tuple[Result, Result]:
     return (_REF.decode(data, word & 3, word & ~3),
             _TAB.decode(data, word, check_tiers=True))
 
 
 class _Tally:
-    def __init__(self):
+    def __init__(self) -> None:
         self.n = self.ok = self.inv_len = self.inv = self.trunc = self.long = 0
         self.fast = 0
-        self.bad = []
-        self.forms = set()
-        self.sample = []
+        self.bad: list[tuple[str, int, tuple[int, ...], tuple[int, ...]] | None] = []
+        self.forms: set[int] = set()
+        self.sample: list[tuple[Any, ...]] = []
 
-    def add(self, data, word, ref, tab):
+    def add(self, data: bytes, word: int, ref: Result, tab: Result) -> None:
         self.n += 1
         if ref != tab:
             if len(self.bad) < 20:
@@ -552,14 +565,14 @@ class _Tally:
         else:
             self.inv += 1
 
-    def result(self):
+    def result(self) -> dict[str, Any]:
         return dict(n=self.n, ok=self.ok, inv_len=self.inv_len, inv=self.inv,
                     trunc=self.trunc, long=self.long,
                     nbad=len(self.bad), bad=[b for b in self.bad if b],
                     forms=self.forms, sample=self.sample)
 
 
-def _work(task):
+def _work(task: tuple[Any, ...]) -> dict[str, Any]:
     kind = task[0]
     t = _Tally()
     try:
@@ -607,7 +620,7 @@ def _work(task):
                 t.add(data, word, ref, tab)
         elif kind == "vec":                # (a) and (e)
             _, items = task
-            out = []
+            out: list[tuple[Any, ...]] = []
             for data, word, form in items:
                 ref, tab = _both(data, word)
                 t.add(data, word, ref, tab)
@@ -641,16 +654,16 @@ def _work(task):
     return t.result()
 
 
-def _enum_tasks(quick, sample_rate):
+def _enum_tasks(quick: bool, sample_rate: float) -> list[tuple[str, tuple[Any, ...]]]:
     """The enumeration of test (b) as worker tasks, with a label each."""
     step = 37 if quick else 1
     tasks = []
 
-    def add(label, word, head, three_d=False):
+    def add(label: str, word: int, head: list[int], three_d: bool = False) -> None:
         tasks.append((label, ("enum", word, bytes(head), three_d, step,
                               sample_rate)))
 
-    esc = {0: [], 1: [0x0F], 2: [0x0F, 0x38], 3: [0x0F, 0x3A]}
+    esc: dict[int, list[int]] = {0: [], 1: [0x0F], 2: [0x0F, 0x38], 3: [0x0F, 0x3A]}
     for mode in (0, 1, 2):
         for p in ([], [0x66], [0xF3], [0xF2]):
             for w in ((0, 1) if mode == 2 else (0,)):
@@ -707,9 +720,7 @@ def _enum_tasks(quick, sample_rate):
     return tasks
 
 
-# --------------------------------------------------------------------------
 # (c) edge cases: expectations written by hand
-# --------------------------------------------------------------------------
 
 P8 = "1122334455667788"
 # (hex bytes, mode word, expected ret, expected len, mnemonic id name or
@@ -802,7 +813,7 @@ EDGE = [
 ]
 
 
-def run_edge(ref, tab, ids):
+def run_edge(ref: dz_refdec.RefDec, tab: TabDec, ids: list[str]) -> list[str]:
     fails = []
     for item in EDGE:
         hexs, word, ret, ln, what, note = item[:6]
@@ -823,11 +834,9 @@ def run_edge(ref, tab, ids):
     return fails
 
 
-# --------------------------------------------------------------------------
 # NASM
-# --------------------------------------------------------------------------
 
-def nasm_tests(gen_check):
+def nasm_tests(gen_check: ModuleType) -> list[tuple[int, str, str | None]]:
     """gen_check's instruction list plus addressing-form variations."""
     tests = [(t[0], t[1], t[2] if len(t) > 2 else None)
              for t in gen_check.TESTS]
@@ -863,17 +872,22 @@ def nasm_tests(gen_check):
     return tests
 
 
-def run_nasm(ref, tab, texts, workdir):
-    spec = importlib.util.spec_from_file_location(
-        "gen_check", os.path.join(HERE, "gen_check.py"))
+def run_nasm(ref: dz_refdec.RefDec, tab: TabDec, texts: list[str],
+             workdir: str) -> tuple[int, list[str], list[str]]:
+    spec = importlib.util.spec_from_file_location("gen_check", HERE / "gen_check.py")
     gen_check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen_check)
     tests = nasm_tests(gen_check)
-    fails, skipped, done = [], [], 0
+    fails: list[str] = []
+    skipped: list[str] = []
+    done = 0
     for bits in (16, 32, 64):
         mode = {16: 0, 32: 1, 64: 2}[bits]
         mine = [t for t in tests if t[0] == bits]
-        codes = gen_check.assemble(bits, [t[1] for t in mine], workdir)
+        try:
+            codes = gen_check.assemble(bits, [t[1] for t in mine], workdir)
+        except gen_check.NasmError as e:
+            raise CheckError(str(e)) from e
         for i, (_, src, text) in enumerate(mine):
             code = codes[i]
             if isinstance(code, str) or not code:
@@ -893,9 +907,7 @@ def run_nasm(ref, tab, texts, workdir):
     return done, fails, skipped
 
 
-# --------------------------------------------------------------------------
 # GNU objdump
-# --------------------------------------------------------------------------
 
 SLOT = 32
 _OBJ_LINE = re.compile(r"^\s*([0-9a-f]+):\t((?:[0-9a-f]{2} )+)\s*(?:\t(.*))?$")
@@ -904,13 +916,14 @@ _OBJ_ARGS = {0: ["-m", "i8086", "-M", "intel"],
              2: ["-m", "i386:x86-64", "-M", "intel,intel64"]}
 
 
-def _pad_byte(code):
+def _pad_byte(code: bytes) -> int:
     """CC (int3) after the instruction, or 90 (nop) when the instruction
     itself ends in CC and the CC run could not be told from it."""
     return 0x90 if code[-1] == 0xCC else 0xCC
 
 
-def objdump_lengths(samples, mode, workdir):
+def objdump_lengths(samples: Sequence[tuple[str, int]], mode: int,
+                    workdir: str) -> list[tuple[str, int, int | None, str]]:
     """[(hex, our length)] -> [(hex, ours, objdump length or None, text)].
 
     Each instruction sits at the start of a 32-byte slot, followed by
@@ -924,15 +937,16 @@ def objdump_lengths(samples, mode, workdir):
     for hexs, _ in samples:
         code = bytes.fromhex(hexs)
         blob += code + bytes([_pad_byte(code)]) * (SLOT - len(code))
-    path = os.path.join(workdir, "o%d.bin" % mode)
+    path = Path(workdir, "o%d.bin" % mode)
     with open(path, "wb") as f:
         f.write(blob)
     run = subprocess.run(["objdump", "-D", "-b", "binary", "--insn-width=16"]
                          + _OBJ_ARGS[mode] + [path],
                          capture_output=True, text=True)
     if run.returncode:
-        raise SystemExit("objdump failed: " + run.stderr.strip())
-    slots = collections.defaultdict(list)
+        raise CheckError("objdump failed: " + run.stderr.strip())
+    slots: collections.defaultdict[int, list[tuple[int, list[str], str]]] = \
+        collections.defaultdict(list)
     for line in run.stdout.splitlines():
         m = _OBJ_LINE.match(line)
         if m:
@@ -989,7 +1003,7 @@ OBJDUMP_CLASSES = collections.OrderedDict((
 OBJDUMP_EXTRA = ((2, "486689c8"), (2, "664864251234"), (2, "664867a91234"))
 
 
-def _objdump_class(code, mode, ours, theirs, text):
+def _objdump_class(code: bytes, mode: int, ours: int, theirs: int | None, text: str) -> str:
     i = 0
     rex_then_prefix = False
     while i < len(code) and (code[i] in _LEGACY_PREFIX
@@ -1016,7 +1030,8 @@ def _objdump_class(code, mode, ours, theirs, text):
     return "unknown to objdump"
 
 
-def run_objdump(samples, workdir):
+def run_objdump(samples: dict[int, list[tuple[str, int]]],
+                workdir: str) -> tuple[list[str], list[str], int]:
     """samples: {mode: [(hex, our length)]}.
     -> (summary lines, itemised lines, number of unexplained differences).
 
@@ -1024,12 +1039,15 @@ def run_objdump(samples, workdir):
     from that tool".  Every sample is put in one class of OBJDUMP_CLASSES;
     every sample outside "equal" is listed on its own line.
     """
-    summary, detail, unexplained = [], [], 0
+    summary: list[str] = []
+    detail: list[str] = []
+    unexplained = 0
     for mode in (0, 1, 2):
         items = sorted(set(samples[mode]))
         res = objdump_lengths(items, mode, workdir)
-        count = collections.Counter()
-        groups = collections.defaultdict(list)
+        count: collections.Counter[str] = collections.Counter()
+        groups: collections.defaultdict[tuple[str, str], list[str]] = \
+            collections.defaultdict(list)
         for hexs, ours, theirs, text in res:
             kind = _objdump_class(bytes.fromhex(hexs), mode, ours, theirs, text)
             count[kind] += 1
@@ -1040,7 +1058,7 @@ def run_objdump(samples, workdir):
         summary.append("  %d-bit: %d sampled: %s" % (
             (16, 32, 64)[mode], len(items), ", ".join(
                 "%s %d" % (k, count[k]) for k in OBJDUMP_CLASSES)))
-        by_kind = collections.defaultdict(list)
+        by_kind: collections.defaultdict[str, list[str]] = collections.defaultdict(list)
         for (kind, key), lst in sorted(groups.items()):
             by_kind[kind].append("%s x%d" % (key, len(lst)))
             detail += ["  %d-bit %s, %s: %s" % ((16, 32, 64)[mode], kind, key, x)
@@ -1053,16 +1071,16 @@ def run_objdump(samples, workdir):
     return summary, detail, unexplained
 
 
-_REF_FOR_KEY = None
+_REF_FOR_KEY: dz_refdec.RefDec | None = None
 
 
-def _key(hexs, mode):
+def _key(hexs: str, mode: int) -> str:
     """Group label of a sample: the mnemonic the reference decoder gives."""
     r = _REF_FOR_KEY.decode(bytes.fromhex(hexs), mode, 0)
     return _REF_FOR_KEY.ids[r.mnem]
 
 
-def tool_versions():
+def tool_versions() -> list[str]:
     out = []
     for cmd in (["nasm", "-v"], ["objdump", "--version"]):
         try:
@@ -1073,31 +1091,42 @@ def tool_versions():
     return out
 
 
-# --------------------------------------------------------------------------
 # driver
-# --------------------------------------------------------------------------
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--header", default=os.path.join(ROOT, "dizam.h"))
-    ap.add_argument("--rows", default=os.path.join(ROOT, "build", "rows.json"))
+    ap.add_argument("--header", default=str(ROOT / "dizam.h"))
+    ap.add_argument("--rows", default=str(ROOT / "build" / "rows.json"))
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--random", type=int, default=2000000,
                     help="random byte strings per CPU mode")
     ap.add_argument("--quick", action="store_true",
                     help="every 37th ModRM value and 5%% of the random strings")
     ap.add_argument("--skip", default="", help="nasm,objdump")
-    ap.add_argument("--out", default=os.path.join(ROOT, "build", "tab_check.txt"))
+    ap.add_argument("--out", default=str(ROOT / "build" / "tab_check.txt"))
     args = ap.parse_args(argv)
+    try:
+        return run_checks(args)
+    except CheckError as e:
+        print(e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("tab_check: %s" % e, file=sys.stderr)
+        return 1
+
+
+def run_checks(args: argparse.Namespace) -> int:
+    """Every comparison of the module docstring.  -> exit status."""
     skip = set(filter(None, args.skip.split(",")))
     t0 = time.perf_counter()
-    lines, failed = [], []
+    lines: list[str] = []
+    failed: list[str] = []
 
-    def say(text):
+    def say(text: str) -> None:
         print(text, flush=True)
         lines.append(text)
 
-    def verdict(label, ok):
+    def verdict(label: str, ok: bool) -> str:
         if not ok:
             failed.append(label)
         return "ok  " if ok else "FAIL"
@@ -1117,9 +1146,9 @@ def main(argv=None):
         "; ".join(tool_versions()), sys.version.split()[0]))
 
     pool = multiprocessing.Pool(args.jobs, _init, (args.header, args.rows))
-    crashes = []
+    crashes: list[str] = []
 
-    def run(tasks):
+    def run(tasks: list[tuple[Any, ...]]) -> dict[str, Any]:
         total = _Tally().result()
         total["issues"] = []
         total["forms"] = set()
@@ -1134,7 +1163,7 @@ def main(argv=None):
                 crashes.append(res["crash"])
         return total
 
-    def show_bad(total):
+    def show_bad(total: dict[str, Any]) -> None:
         for hexs, word, r, t in total["bad"][:12]:
             say("      %s mode %#x: refdec %s, tables %s" % (hexs, word, r, t))
 
@@ -1186,18 +1215,20 @@ def main(argv=None):
         "DZ_E_TRUNC" % (verdict("trunc", not bad_trunc), ntrunc, len(bad_trunc)))
     for i in bad_trunc[:12]:
         say("      %s" % (i,))
-    row_samples = collections.defaultdict(list)
+    row_samples: collections.defaultdict[int, list[tuple[str, int]]] = \
+        collections.defaultdict(list)
     for hexs, word, form, ret, ntr, good in res["sample"]:
         if good and not word & ~3:
             row_samples[word & 3].append((hexs, ret))
 
     # (b)
     tasks = _enum_tasks(args.quick, 0.0015)
-    by_label = collections.OrderedDict()
+    by_label: collections.OrderedDict[str, list[tuple[Any, ...]]] = collections.OrderedDict()
     for label, task in tasks:
         by_label.setdefault(label, []).append(task)
-    enum_samples = collections.defaultdict(list)
-    seen_forms = set()
+    enum_samples: collections.defaultdict[int, list[tuple[str, int]]] = \
+        collections.defaultdict(list)
+    seen_forms: set[int] = set()
     for label, group in by_label.items():
         res = run(group)
         seen_forms |= res["forms"]
@@ -1262,18 +1293,18 @@ def main(argv=None):
     say("tab_check: %s in %.0f s%s" % (
         "all comparisons hold" if not failed else "FAILED: " + ", ".join(failed),
         time.perf_counter() - t0, " (quick run)" if args.quick else ""))
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return 1 if failed else 0
 
 
-def _table_bytes(header):
+def _table_bytes(header: str) -> int:
     with open(header, encoding="utf-8") as f:
         text = f.read()
     a, b = dz_tabs.region(text)
     width = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4, "dz_u64": 8}
-    return sum(width[m.group(1)] * int(m.group(3))
+    return sum(width[m.group(1)] * int(m.group(3), 0)
                for m in dz_tabs._MEMBER.finditer(text[a:b]))
 
 

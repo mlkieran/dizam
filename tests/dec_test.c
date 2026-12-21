@@ -26,7 +26,7 @@
  * Hosted test program: this file may use stdio and stdlib.  The library
  * itself includes nothing.
  */
-#define _CRT_SECURE_NO_WARNINGS     /* fopen, sprintf under the UCRT headers */
+#define _CRT_SECURE_NO_WARNINGS /* fopen, sprintf under the UCRT headers */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,13 +44,13 @@
 #define DZ_IMPLEMENTATION
 #include "../dizam.h"
 
-#define MAXV   255                  /* longest vector */
-#define PAD    64                   /* poison after the input */
-#define NSHOW  5                    /* failures printed per group */
+#define MAXV  255 /* longest vector */
+#define PAD   64  /* poison after the input */
+#define NSHOW 5	  /* failures printed per group */
 
 enum { C_LEN, C_RET, C_TIER, C_FILL, C_FIELDS, C_POISON, C_TAIL, C_N };
 static const char *const check_name[C_N] = {
-	"len", "ret", "tier", "fill", "fields", "poison", "tail"
+	"len", "ret", "tier", "fill", "fields", "poison", "tail",
 };
 
 struct tally {
@@ -59,7 +59,7 @@ struct tally {
 	int shown;
 };
 
-static unsigned char *edge;         /* inputs end here; PAD bytes of poison follow */
+static unsigned char *edge; /* inputs end here; PAD bytes of poison follow */
 static int guarded;
 
 static unsigned rd16(const unsigned char *p)
@@ -82,7 +82,7 @@ static void setup_arena(void)
 
 	GetSystemInfo(&si);
 	m = (unsigned char *)VirtualAlloc(NULL, 2 * si.dwPageSize, MEM_COMMIT | MEM_RESERVE,
-	                                  PAGE_READWRITE);
+					  PAGE_READWRITE);
 	if (!m || !VirtualProtect(m + si.dwPageSize, si.dwPageSize, PAGE_NOACCESS, &old)) {
 		fprintf(stderr, "dec_test: no guard page\n");
 		exit(2);
@@ -91,7 +91,7 @@ static void setup_arena(void)
 #else
 	long ps = sysconf(_SC_PAGESIZE);
 	unsigned char *m = (unsigned char *)mmap(NULL, 2 * ps, PROT_READ | PROT_WRITE,
-	                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+						 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	if (m == MAP_FAILED || mprotect(m + ps, ps, PROT_NONE)) {
 		fprintf(stderr, "dec_test: no guard page\n");
@@ -125,16 +125,18 @@ static void hex(const unsigned char *p, unsigned n)
 		printf("%02x", p[i]);
 }
 
-#define FIELD(name, off, size) { #name, off, size }
-static const struct { const char *name; int off, size; } fields[] = {
-	FIELD(len, 0, 1), FIELD(opc_off, 1, 1), FIELD(modrm_off, 2, 1), FIELD(disp_off, 3, 1),
-	FIELD(imm_off, 4, 1), FIELD(disp_sz, 5, 1), FIELD(imm_sz, 6, 1), FIELD(enc, 7, 1),
-	FIELD(mnem, 8, 2), FIELD(form, 10, 2), FIELD(opcode, 12, 1), FIELD(modrm, 13, 1),
-	FIELD(sib, 14, 1), FIELD(szs, 15, 1), FIELD(ext, 16, 4), FIELD(pfx, 20, 2),
-	FIELD(seg, 22, 1), FIELD(flags, 23, 1), FIELD(reg, 24, 1), FIELD(rm, 25, 1),
-	FIELD(base, 26, 1), FIELD(index, 27, 1), FIELD(scale, 28, 1), FIELD(vvvv, 29, 1),
-	FIELD(err, 30, 1), FIELD(imm_cls, 31, 1), FIELD(disp, 32, 8), FIELD(imm, 40, 8)
-};
+#define FIELD(name, off, size) {#name, off, size}
+static const struct {
+	const char *name;
+	int off, size;
+} fields[] = {
+	FIELD(len, 0, 1),     FIELD(opc_off, 1, 1),  FIELD(modrm_off, 2, 1), FIELD(disp_off, 3, 1),
+	FIELD(imm_off, 4, 1), FIELD(disp_sz, 5, 1),  FIELD(imm_sz, 6, 1),    FIELD(enc, 7, 1),
+	FIELD(mnem, 8, 2),    FIELD(form, 10, 2),    FIELD(opcode, 12, 1),   FIELD(modrm, 13, 1),
+	FIELD(sib, 14, 1),    FIELD(szs, 15, 1),     FIELD(ext, 16, 4),	     FIELD(pfx, 20, 2),
+	FIELD(seg, 22, 1),    FIELD(flags, 23, 1),   FIELD(reg, 24, 1),	     FIELD(rm, 25, 1),
+	FIELD(base, 26, 1),   FIELD(index, 27, 1),   FIELD(scale, 28, 1),    FIELD(vvvv, 29, 1),
+	FIELD(err, 30, 1),    FIELD(imm_cls, 31, 1), FIELD(disp, 32, 8),     FIELD(imm, 40, 8)};
 #define NFIELDS ((int)(sizeof(fields) / sizeof(fields[0])))
 
 /* the struct as the 48 little-endian bytes of the vector file */
@@ -143,17 +145,36 @@ static void insn_bytes(unsigned char *o, const struct dz_insn *i)
 	int k;
 	dz_u64 d = (dz_u64)i->disp, m = (dz_u64)i->imm;
 
-	o[0] = i->len; o[1] = i->opc_off; o[2] = i->modrm_off; o[3] = i->disp_off;
-	o[4] = i->imm_off; o[5] = i->disp_sz; o[6] = i->imm_sz; o[7] = i->enc;
-	o[8] = (unsigned char)i->mnem; o[9] = (unsigned char)(i->mnem >> 8);
-	o[10] = (unsigned char)i->form; o[11] = (unsigned char)(i->form >> 8);
-	o[12] = i->opcode; o[13] = i->modrm; o[14] = i->sib; o[15] = i->szs;
+	o[0] = i->len;
+	o[1] = i->opc_off;
+	o[2] = i->modrm_off;
+	o[3] = i->disp_off;
+	o[4] = i->imm_off;
+	o[5] = i->disp_sz;
+	o[6] = i->imm_sz;
+	o[7] = i->enc;
+	o[8] = (unsigned char)i->mnem;
+	o[9] = (unsigned char)(i->mnem >> 8);
+	o[10] = (unsigned char)i->form;
+	o[11] = (unsigned char)(i->form >> 8);
+	o[12] = i->opcode;
+	o[13] = i->modrm;
+	o[14] = i->sib;
+	o[15] = i->szs;
 	for (k = 0; k < 4; k++)
 		o[16 + k] = (unsigned char)(i->ext >> (8 * k));
-	o[20] = (unsigned char)i->pfx; o[21] = (unsigned char)(i->pfx >> 8);
-	o[22] = i->seg; o[23] = i->flags; o[24] = i->reg; o[25] = i->rm;
-	o[26] = i->base; o[27] = i->index; o[28] = i->scale; o[29] = i->vvvv;
-	o[30] = i->err; o[31] = i->imm_cls;
+	o[20] = (unsigned char)i->pfx;
+	o[21] = (unsigned char)(i->pfx >> 8);
+	o[22] = i->seg;
+	o[23] = i->flags;
+	o[24] = i->reg;
+	o[25] = i->rm;
+	o[26] = i->base;
+	o[27] = i->index;
+	o[28] = i->scale;
+	o[29] = i->vvvv;
+	o[30] = i->err;
+	o[31] = i->imm_cls;
 	for (k = 0; k < 8; k++) {
 		o[32 + k] = (unsigned char)(d >> (8 * k));
 		o[40 + k] = (unsigned char)(m >> (8 * k));
@@ -161,7 +182,7 @@ static void insn_bytes(unsigned char *o, const struct dz_insn *i)
 }
 
 static void note(struct tally *t, int check, int ok, const unsigned char *data, unsigned avail,
-                 dz_u32 mode, const char *fmt, ...)
+		 dz_u32 mode, const char *fmt, ...)
 {
 	va_list ap;
 
@@ -184,7 +205,7 @@ static void note(struct tally *t, int check, int ok, const unsigned char *data, 
 
 /* one decode with a pre-filled struct; returns the result, out[] = bytes */
 static int decode_bytes(unsigned char *out, const unsigned char *p, unsigned avail, dz_u32 mode,
-                        int prefill)
+			int prefill)
 {
 	struct dz_insn insn;
 	int r;
@@ -192,19 +213,19 @@ static int decode_bytes(unsigned char *out, const unsigned char *p, unsigned ava
 	memset(&insn, prefill, sizeof(insn));
 	r = dz_decode(&insn, p, avail, mode);
 	insn_bytes(out, &insn);
-	if (prefill == 0) {             /* the raw bytes too: no padding may be left unwritten */
+	if (prefill == 0) { /* the raw bytes too: no padding may be left unwritten */
 		struct dz_insn again;
 
 		memset(&again, 0xff, sizeof(again));
 		(void)dz_decode(&again, p, avail, mode);
 		if (memcmp(&insn, &again, sizeof(insn)))
-			out[0] ^= 0x80;         /* forces the fill check to fail */
+			out[0] ^= 0x80; /* forces the fill check to fail */
 	}
 	return r;
 }
 
 static void run_vector(struct tally *t, dz_u32 mode, const unsigned char *data, unsigned avail,
-                       int want_len, int want_dec, const unsigned char *want)
+		       int want_len, int want_dec, const unsigned char *want)
 {
 	unsigned char got0[48], got1[48], got2[48];
 	unsigned char ext[MAXV + 41];
@@ -226,8 +247,8 @@ static void run_vector(struct tally *t, dz_u32 mode, const unsigned char *data, 
 		ok = (r0 == len || r0 == DZ_E_INVALID) && got0[0] == len;
 	else
 		ok = r0 == len && got0[0] == 0 && len >= DZ_E_LONG;
-	note(t, C_TIER, ok, data, avail, mode, "dz_len %d, dz_decode %d with insn.len %d",
-	     len, r0, got0[0]);
+	note(t, C_TIER, ok, data, avail, mode, "dz_len %d, dz_decode %d with insn.len %d", len, r0,
+	     got0[0]);
 
 	ok = 1;
 	for (k = 0; k < NFIELDS && ok; k++) {
@@ -253,10 +274,12 @@ static void run_vector(struct tally *t, dz_u32 mode, const unsigned char *data, 
 		len2 = dz_len(p, avail, mode);
 		r2 = decode_bytes(got2, p, avail, mode, 0x00);
 		note(t, C_POISON, len2 == len && r2 == r0 && !memcmp(got0, got2, 48), data, avail,
-		     mode, "result changes with the bytes after avail (dz_len %d / %d, "
-		     "dz_decode %d / %d)", len, len2, r0, r2);
+		     mode,
+		     "result changes with the bytes after avail (dz_len %d / %d, "
+		     "dz_decode %d / %d)",
+		     len, len2, r0, r2);
 	} else {
-		t->pass[C_POISON]++;        /* a read past avail would have faulted */
+		t->pass[C_POISON]++; /* a read past avail would have faulted */
 	}
 
 	/* bytes at or after the length do not matter either */
@@ -303,7 +326,7 @@ static int run_file(const char *dir, const char *group, struct tally *t)
 			return 1;
 		}
 		run_vector(t, rd32(head), data, avail, (signed char)head[5], (signed char)head[6],
-		           want);
+			   want);
 	}
 	fclose(f);
 	return 0;
@@ -312,23 +335,27 @@ static int run_file(const char *dir, const char *group, struct tally *t)
 /* the DZ_MN_* constants of the header are the ids dz_decode returns */
 static int run_ids(struct tally *t)
 {
-	static const struct { const char *name; unsigned id; unsigned char n, code[6]; } v[] = {
-		{ "ADD",    DZ_MN_ADD,    2, { 0x01, 0xc8 } },
-		{ "MOV",    DZ_MN_MOV,    2, { 0x89, 0xc8 } },
-		{ "JZ",     DZ_MN_JZ,     2, { 0x74, 0x00 } },
-		{ "JE",     DZ_MN_JE,     2, { 0x74, 0x00 } },
-		{ "JNLE",   DZ_MN_JNLE,   2, { 0x7f, 0x00 } },
-		{ "JG",     DZ_MN_JG,     2, { 0x7f, 0x00 } },
-		{ "JO",     DZ_MN_JO,     2, { 0x70, 0x00 } },
-		{ "RET",    DZ_MN_RET,    1, { 0xc3 } },
-		{ "CALL",   DZ_MN_CALL,   5, { 0xe8, 0x00, 0x00, 0x00, 0x00 } },
-		{ "NOP",    DZ_MN_NOP,    1, { 0x90 } },
-		{ "CMOVNZ", DZ_MN_CMOVNZ, 3, { 0x0f, 0x45, 0xc1 } },
-		{ "SETNLE", DZ_MN_SETNLE, 3, { 0x0f, 0x9f, 0xc0 } },
-		{ "VADDPS", DZ_MN_VADDPS, 4, { 0xc5, 0xf8, 0x58, 0xc1 } },
-		{ "CCMPB",  DZ_MN_CCMPB,  6, { 0x62, 0xf4, 0xc4, 0x02, 0x38, 0xc8 } },
-		{ "CCMPO",  DZ_MN_CCMPO,  6, { 0x62, 0xf4, 0xc4, 0x00, 0x38, 0xc8 } },
-		{ "CCMPNLE", DZ_MN_CCMPNLE, 6, { 0x62, 0xf4, 0xc4, 0x0f, 0x38, 0xc8 } }
+	static const struct {
+		const char *name;
+		unsigned id;
+		unsigned char n, code[6];
+	} v[] = {
+		{"ADD", DZ_MN_ADD, 2, {0x01, 0xc8}},
+		{"MOV", DZ_MN_MOV, 2, {0x89, 0xc8}},
+		{"JZ", DZ_MN_JZ, 2, {0x74, 0x00}},
+		{"JE", DZ_MN_JE, 2, {0x74, 0x00}},
+		{"JNLE", DZ_MN_JNLE, 2, {0x7f, 0x00}},
+		{"JG", DZ_MN_JG, 2, {0x7f, 0x00}},
+		{"JO", DZ_MN_JO, 2, {0x70, 0x00}},
+		{"RET", DZ_MN_RET, 1, {0xc3}},
+		{"CALL", DZ_MN_CALL, 5, {0xe8, 0x00, 0x00, 0x00, 0x00}},
+		{"NOP", DZ_MN_NOP, 1, {0x90}},
+		{"CMOVNZ", DZ_MN_CMOVNZ, 3, {0x0f, 0x45, 0xc1}},
+		{"SETNLE", DZ_MN_SETNLE, 3, {0x0f, 0x9f, 0xc0}},
+		{"VADDPS", DZ_MN_VADDPS, 4, {0xc5, 0xf8, 0x58, 0xc1}},
+		{"CCMPB", DZ_MN_CCMPB, 6, {0x62, 0xf4, 0xc4, 0x02, 0x38, 0xc8}},
+		{"CCMPO", DZ_MN_CCMPO, 6, {0x62, 0xf4, 0xc4, 0x00, 0x38, 0xc8}},
+		{"CCMPNLE", DZ_MN_CCMPNLE, 6, {0x62, 0xf4, 0xc4, 0x0f, 0x38, 0xc8}},
 	};
 	unsigned k;
 
@@ -349,7 +376,7 @@ static int run_ids(struct tally *t)
 int main(int argc, char **argv)
 {
 	static const char *const all[] = {
-		"rows", "edge", "flags", "mem", "trunc", "sweep", "rand16", "rand32", "rand64"
+		"rows", "edge", "flags", "mem", "trunc", "sweep", "rand16", "rand32", "rand64",
 	};
 	const char *dir = "build/dec_vectors";
 	const char *const *groups = all;
@@ -367,9 +394,9 @@ int main(int argc, char **argv)
 		ngroups = argc - 1;
 	}
 	setup_arena();
-	printf("dec_test: dizam %u.%u.%u, %u-bit host, %s%s%s\n",
-	       (unsigned)(dz_version() >> 16), (unsigned)(dz_version() >> 8) & 255,
-	       (unsigned)dz_version() & 255, (unsigned)(8 * sizeof(void *)),
+	printf("dec_test: dizam %u.%u.%u, %u-bit host, %s%s%s\n", (unsigned)(dz_version() >> 16),
+	       (unsigned)(dz_version() >> 8) & 255, (unsigned)dz_version() & 255,
+	       (unsigned)(8 * sizeof(void *)),
 #ifdef DZ__X32
 	       "DZ__X32, ",
 #else
@@ -393,7 +420,8 @@ int main(int argc, char **argv)
 		printf("%-7s %9lu vectors:", name, t.n);
 		for (c = 0; c < C_N; c++) {
 			if (t.pass[c] + t.fail[c])
-				printf(" %s %lu/%lu", check_name[c], t.pass[c], t.pass[c] + t.fail[c]);
+				printf(" %s %lu/%lu", check_name[c], t.pass[c],
+				       t.pass[c] + t.fail[c]);
 			failed += t.fail[c];
 			checks += t.pass[c] + t.fail[c];
 		}

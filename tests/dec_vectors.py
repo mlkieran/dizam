@@ -33,6 +33,8 @@ File format (little-endian), one record per vector:
   u32 mode word | u8 avail | i8 dz_len result | i8 dz_decode result | u8 0
   | avail bytes | the 48 bytes of struct dz_insn dz_decode must leave
 """
+from __future__ import annotations
+
 import argparse
 import collections
 import json
@@ -43,11 +45,14 @@ import struct
 import sys
 import time
 import zlib
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(ROOT, "tools"))
-sys.path.insert(0, HERE)
+HERE = Path(os.path.abspath(__file__)).parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(HERE))
 import dz_refdec   # noqa: E402
 import tab_check   # noqa: E402
 
@@ -71,7 +76,7 @@ IF_MODRM, IF_SIB, IF_MEM, IF_RIPREL, IF_REL, IF_VSIB, IF_BCST = (
 _M = (0, 1, 2)
 
 
-def _osz_table(rule):
+def _osz_table(rule: Callable[[int, int, int], Any]) -> dict[tuple[int, int, int], Any]:
     return {(m, p, w): rule(m, p, w) for m in _M for p in (0, 1) for w in (0, 1)
             if (m == 2 or w == 0) and rule(m, p, w)}
 
@@ -97,7 +102,7 @@ OSZ_ORDER = ("REFINING66", "IGNORE66", "IMMUNE66", "IMMUNE_REXW", "DF64",
              "IMMUNE66_LOOP64", "FORCE64", "CR_WIDTH")
 
 
-def disp8_n(name, esize, vl, bcst, ):
+def disp8_n(name: str, esize: int, vl: int, bcst: int) -> int:
     """XED's NELEM_* tables: bytes one disp8 unit stands for.
     N = NELEM * ELEMENT_SIZE / 8 (datafiles/avx512f/avx512-disp8.txt)."""
     ebytes = esize // 8
@@ -116,7 +121,7 @@ def disp8_n(name, esize, vl, bcst, ):
     return nelem * ebytes
 
 
-def prop(table, st):
+def prop(table: dict[str, Any], st: dict[str, int]) -> Any:
     """Value of a rows.json property table in state ``st`` (name -> value)."""
     if "is" in table:
         return table["is"]
@@ -126,12 +131,12 @@ def prop(table, st):
     raise KeyError("no case of %r for %r" % (table, st))
 
 
-def s64(v):
+def s64(v: int) -> int:
     v &= (1 << 64) - 1
     return v - (1 << 64) if v >> 63 else v
 
 
-def sext(v, nbytes):
+def sext(v: int, nbytes: int) -> int:
     bits = 8 * nbytes
     v &= (1 << bits) - 1
     return v - (1 << bits) if v >> (bits - 1) else v
@@ -142,7 +147,7 @@ assert INSN.size == 48
 Rec = collections.namedtuple("Rec", "len_ret dec_ret insn res")
 
 
-def fail_insn(err):
+def fail_insn(err: int) -> bytes:
     return INSN.pack(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0,
                      0, 0, 0xFF, 0xFF, 0, 0, err, 0, 0, 0)
 
@@ -150,22 +155,22 @@ def fail_insn(err):
 class Model:
     """The oracle: reference structure, then every field of struct dz_insn."""
 
-    def __init__(self, db):
+    def __init__(self, db: dict[str, Any]) -> None:
         self.ref = dz_refdec.RefDec(db)
         self.rows = {r["form"]: r for r in db["rows"]}
         self.varnames = self.ref.vars
 
-    def decode(self, data, word):
+    def decode(self, data: bytes, word: int) -> Rec:
         """-> Rec(dz_len result, dz_decode result, 48 bytes, Result)."""
         ref = self.ref
         mode, flags = word & 3, word & ~3
         avail = len(data)
         Result = dz_refdec.Result
 
-        def fail(ret, err):
+        def fail(ret: int, err: int) -> Rec:
             return Rec(ret, ret, fail_insn(err), Result(ret, 0, err, 0, 0))
 
-        def invalid(used, err):
+        def invalid(used: int, err: int) -> Rec:
             if used > avail:
                 return fail(E_TRUNC, 1)
             return fail(E_INVALID, err)
@@ -175,7 +180,7 @@ class Model:
         buf = bytes(data) + bytes(24)
         m64 = mode == 2
 
-        # ---- prefixes (dz_refdec rule 1) ----------------------------------
+        # prefixes (dz_refdec rule 1)
         i = 0
         pfx = 0
         rex = None
@@ -208,7 +213,7 @@ class Model:
                 break
             i += 1
 
-        # ---- REX, REX2, VEX, EVEX, XOP (rule 2), bit by bit -----------------
+        # REX, REX2, VEX, EVEX, XOP (rule 2), bit by bit
         space, mapno = "legacy", 0
         W = R3 = X3 = B3 = R4 = X4 = B4 = V4 = 0
         vvvv = pp = LL = bb = aaa = z = 0
@@ -296,7 +301,7 @@ class Model:
         if legacy:                         # mandatory prefix: F3, F2, then 66
             pp = 2 if pfx & 8 else 3 if pfx & 16 else pfx & 1
 
-        # ---- state, row, shape, length (rules 3 and 4) -------------------
+        # state, row, shape, length (rules 3 and 4)
         a67 = pfx >> 1 & 1
         a16 = (mode == 0) != bool(a67) and not m64
         mo = i + 1
@@ -352,7 +357,7 @@ class Model:
         if n > avail:
             return fail(E_TRUNC, 1)
 
-        # ---- identification (rule 4) ---------------------------------------
+        # identification (rule 4)
         mnem = form = err = 0
         j = None
         if row is None:
@@ -368,7 +373,7 @@ class Model:
         res = Result(n if row is not None else E_INVALID, n,
                      form if row is not None else err, mnem, pfx)
 
-        # ---- the row's attributes in this state ----------------------------
+        # the row's attributes in this state
         sv = dict(zip(self.varnames, st))
         kind = None
         osz_nts = ()
@@ -388,7 +393,7 @@ class Model:
                            ([vt["is"]] if "is" in vt else
                             [c[1] for c in vt["cases"]])))
 
-        # ---- sizes ----------------------------------------------------------
+        # sizes
         # the operand-size prefix: 66 for legacy opcodes, pp = 66 for the
         # EVEX forms of legacy instructions (APX map 4)
         osz66 = p66 if legacy else int(kind in ("apx", "scc", "push2") and pp == 1)
@@ -405,12 +410,12 @@ class Model:
         szs = {16: 1, 32: 2, 64: 3}[osz] | {16: 1, 32: 2, 64: 3}[asz] << 2 \
             | vl_code << 4 | mode << 6
 
-        # ---- ext (PLAN 5.3) -------------------------------------------------
+        # ext (PLAN 5.3)
         ext = (mapno & 7) << 8 | B4 << 11 | R4 << 12 | B3 << 13 | X3 << 14 \
             | R3 << 15 | pp << 16 | X4 << 18 | vvvv << 19 | W << 23 \
             | aaa << 24 | V4 << 27 | bb << 28 | LL << 29 | z << 31
 
-        # ---- ModRM, memory operand -----------------------------------------
+        # ModRM, memory operand
         fl = 0
         reg_n = rm_n = scale = 0
         base = index = seg = 0xFF
@@ -458,14 +463,14 @@ class Model:
             fl |= IF_REL
         vreg = 0 if kind == "scc" else vvvv | V4 << 4
 
-        # ---- displacement -----------------------------------------------------
+        # displacement
         disp = 0
         if dsz:
             disp = sext(int.from_bytes(buf[disp_off:disp_off + dsz], "little"), dsz)
             if dsz == 1 and tup[0] is not None:
                 disp *= disp8_n(tup[0], tup[1], 128 << min(LL, 2), bb)
 
-        # ---- immediate ----------------------------------------------------------
+        # immediate
         raw = int.from_bytes(buf[imm_off:imm_off + isz], "little")
         if shape.special == "3dnow":
             isz = 0
@@ -490,9 +495,7 @@ class Model:
         return Rec(n, dec_ret, insn, res)
 
 
-# --------------------------------------------------------------------------
 # vector sets
-# --------------------------------------------------------------------------
 
 EXTRA_EDGE = [
     # (hex, mode word): structure cases beyond tab_check's EDGE list
@@ -551,7 +554,7 @@ EXTRA_EDGE = [
 ]
 
 
-def edge_vectors():
+def edge_vectors() -> list[tuple[bytes, int]]:
     out = []
     for item in tab_check.EDGE:
         out.append((bytes.fromhex(item[0]), item[1]))
@@ -575,7 +578,7 @@ _SIBS = (0x00, 0x24, 0x25, 0x65, 0xE5, 0xA4, 0xEC, 0x2D, 0xFF)
 _DISP = bytes((0x80, 0xFF, 0xFF, 0xFF, 0x7F))
 
 
-def mem_variants(data, word, mo):
+def mem_variants(data: bytes, word: int, mo: int) -> list[tuple[bytes, int]]:
     """The encoding with each ModRM mod / rm (and several SIB bytes) put at
     offset ``mo``; reg is kept."""
     reg = data[mo] & 0x38
@@ -592,15 +595,14 @@ def mem_variants(data, word, mo):
     return [(d, word) for d in out]
 
 
-# --------------------------------------------------------------------------
 # workers
-# --------------------------------------------------------------------------
 
-_M_ = _TAB = None
-_OUT = None
+_M_: Model | None = None
+_TAB: tab_check.TabDec | None = None
+_OUT: str | None = None
 
 
-def _init(header, rows, out):
+def _init(header: str, rows: str, out: str) -> None:
     global _M_, _TAB, _OUT
     with open(rows, encoding="utf-8") as f:
         db = json.load(f)
@@ -610,14 +612,14 @@ def _init(header, rows, out):
 
 
 class _Writer:
-    def __init__(self, group, part):
-        self.path = os.path.join(_OUT, "%s.%05d.part" % (group, part))
-        self.chunks = []
+    def __init__(self, group: str, part: int) -> None:
+        self.path = str(Path(_OUT, "%s.%05d.part" % (group, part)))
+        self.chunks: list[bytes] = []
         self.n = 0
-        self.bad = []
-        self.kinds = collections.Counter()
+        self.bad: list[str] = []
+        self.kinds: collections.Counter[str] = collections.Counter()
 
-    def add(self, data, word, check_form=None):
+    def add(self, data: bytes, word: int, check_form: int | None = None) -> Rec:
         rec = _M_.decode(data, word)
         r = rec.res
         # the model against the two existing decoders
@@ -643,13 +645,13 @@ class _Writer:
         self.n += 1
         return rec
 
-    def close(self):
+    def close(self) -> tuple[str, int, list[str], dict[str, int]]:
         with open(self.path, "wb") as f:
             f.write(b"".join(self.chunks))
         return self.path, self.n, self.bad, dict(self.kinds)
 
 
-def _work(task):
+def _work(task: tuple[Any, ...]) -> tuple[Any, ...]:
     kind, group, part = task[:3]
     w = _Writer(group, part)
     try:
@@ -727,11 +729,11 @@ def _work(task):
     return (group,) + w.close()
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--header", default=os.path.join(ROOT, "dizam.h"))
-    ap.add_argument("--rows", default=os.path.join(ROOT, "build", "rows.json"))
-    ap.add_argument("--out", default=os.path.join(ROOT, "build", "dec_vectors"))
+    ap.add_argument("--header", default=str(ROOT / "dizam.h"))
+    ap.add_argument("--rows", default=str(ROOT / "build" / "rows.json"))
+    ap.add_argument("--out", default=str(ROOT / "build" / "dec_vectors"))
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--random", type=int, default=2000000,
                     help="random strings per CPU mode")
@@ -740,17 +742,27 @@ def main(argv=None):
     ap.add_argument("--quick", action="store_true",
                     help="1/20 of the sweep sample and of the random strings")
     args = ap.parse_args(argv)
+    try:
+        return write_vectors(args)
+    except OSError as e:
+        print("dec_vectors: %s" % e, file=sys.stderr)
+        return 1
+
+
+def write_vectors(args: argparse.Namespace) -> int:
+    """Build every group, check it against both decoders, write the files."""
     t0 = time.perf_counter()
-    os.makedirs(args.out, exist_ok=True)
-    for name in os.listdir(args.out):
-        if name.endswith((".part", ".bin")):
-            os.remove(os.path.join(args.out, name))
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for entry in out_dir.iterdir():
+        if entry.name.endswith((".part", ".bin")):
+            entry.unlink()
     with open(args.rows, encoding="utf-8") as f:
         db = json.load(f)
     vectors, want = tab_check.row_vectors(db)
     chunk = 250
     parts = [vectors[i:i + chunk] for i in range(0, len(vectors), chunk)]
-    tasks = []
+    tasks: list[tuple[Any, ...]] = []
     for n, p in enumerate(parts):
         tasks.append(("rows", "rows", n, p))
         tasks.append(("flags", "flags", n, p))
@@ -770,10 +782,11 @@ def main(argv=None):
             tasks.append(("rand", "rand%d" % (16, 32, 64)[mode], n, mode,
                           0xDEC0000 + mode * 100000 + n, min(per, count - n * per)))
     random.Random(1).shuffle(tasks)        # even load
-    files = collections.defaultdict(list)
-    total = collections.Counter()
-    kinds = collections.defaultdict(collections.Counter)
-    bad = []
+    files: collections.defaultdict[str, list[str]] = collections.defaultdict(list)
+    total: collections.Counter[str] = collections.Counter()
+    kinds: collections.defaultdict[str, collections.Counter[str]] = \
+        collections.defaultdict(collections.Counter)
+    bad: list[str] = []
     with multiprocessing.Pool(args.jobs, _init,
                               (args.header, args.rows, args.out)) as pool:
         for group, path, n, b, k in pool.imap_unordered(_work, tasks, chunksize=1):
@@ -782,11 +795,11 @@ def main(argv=None):
             kinds[group].update(k)
             bad += ["[%s] %s" % (group, x) for x in b]
     for group in GROUPS:
-        with open(os.path.join(args.out, group + ".bin"), "wb") as out:
+        with open(out_dir / (group + ".bin"), "wb") as out:
             for path in sorted(files[group]):
                 with open(path, "rb") as f:
                     out.write(f.read())
-                os.remove(path)
+                Path(path).unlink()
         print("%-7s %9d vectors: %s" % (group, total[group], ", ".join(
             "%s %d" % kv for kv in sorted(kinds[group].items()))))
     covered = "%d (row, mode) pairs wanted by the row encodings" % len(want)

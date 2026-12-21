@@ -72,12 +72,24 @@ VEX/EVEX/XOP: 12 DZ_F_NO_APX, 13 aaa != 0, 14 "L'L is 3 and this is not
               29-30 L'L, 31 z.  VEX and XOP have L at 29 and zeros in the
               EVEX-only bits.
 """
+from __future__ import annotations
+
 import collections
 import itertools
 import json
-import os
 import random
 import sys
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+State = dict[str, int]
+Cube = dict[str, frozenset[int]]
+Cell = tuple[str, int, int]
+Rec = tuple[int, int]
+Content = tuple[str, int] | None
+Solved = dict[Cell, tuple[tuple[int, ...], list[Content]]]
+ShapeRows = dict[Cell, dict[int, dict[str, str]]]
 
 SPACES = ("legacy", "vex", "evex", "xop")
 MODES = (16, 32, 64)
@@ -120,15 +132,13 @@ class BuildError(Exception):
     """The data breaks a rule the decode-side tables rely on."""
 
 
-# --------------------------------------------------------------------------
 # filter word layout
-# --------------------------------------------------------------------------
 
-def _easz(ma):
+def _easz(ma: int) -> int:
     return ((16, 32), (32, 16), (64, 32))[ma >> 1][ma & 1]
 
 
-def _pp_legacy(s):
+def _pp_legacy(s: State) -> int:
     return 2 if s["rep"] == 3 else 3 if s["rep"] == 2 else s["p66"]
 
 
@@ -203,21 +213,19 @@ KEY_ONLY = frozenset(
     "RM0 RM1 RM2 REG0 REG1 REG2 PP0 PP1 P66 F2 F3 W".split())
 
 
-def fw_masks(space):
+def fw_masks(space: str) -> tuple[int, int]:
     """-> (feature bits, mode bits) of the filter word of ``space``."""
     feat = sum(1 << b.pos for b in LAYOUT[space] if b.kind == "f")
     mode = sum(1 << b.pos for b in LAYOUT[space] if b.kind == "m")
     return feat, mode
 
 
-def fw_of(space, state):
+def fw_of(space: str, state: State) -> int:
     """The filter word of a full state (dict var -> value, mod as 0 / 1)."""
     return sum(b.fn(state) << b.pos for b in LAYOUT[space])
 
 
-# --------------------------------------------------------------------------
 # bitsets over the states of a cell
-# --------------------------------------------------------------------------
 
 class States:
     """The product of some variables' domains, one bit per state.
@@ -225,19 +233,19 @@ class States:
     A set of states is a Python integer; set algebra is integer algebra.
     """
 
-    def __init__(self, names, doms):
+    def __init__(self, names: Iterable[str], doms: dict[str, Sequence[int]]) -> None:
         self.names = list(names)
         self.dom = {n: tuple(doms[n]) for n in self.names}
-        self.stride = {}
+        self.stride: dict[str, int] = {}
         size = 1
         for n in self.names:
             self.stride[n] = size
             size *= len(self.dom[n])
         self.n = size
         self.full = (1 << size) - 1
-        self._eq = {}
+        self._eq: dict[tuple[str, int], int] = {}
 
-    def eq(self, var, val):
+    def eq(self, var: str, val: int) -> int:
         """States where ``var`` is ``val``."""
         key = (var, val)
         if key not in self._eq:
@@ -248,20 +256,20 @@ class States:
             self._eq[key] = unit * (self.full // ((1 << period) - 1))
         return self._eq[key]
 
-    def member(self, var, vals):
+    def member(self, var: str, vals: Iterable[int]) -> int:
         out = 0
         for v in self.dom[var]:
             if v in vals:
                 out |= self.eq(var, v)
         return out
 
-    def cube(self, cube):
+    def cube(self, cube: Cube) -> int:
         out = self.full
         for var, vals in cube.items():
             out &= self.member(var, vals)
         return out
 
-    def where(self, src, fn):
+    def where(self, src: Sequence[str], fn: Callable[[State], int]) -> int:
         """States where ``fn`` of the variables ``src`` is true."""
         out = 0
         for combo in itertools.product(*(self.dom[v] for v in src)):
@@ -272,7 +280,8 @@ class States:
                 out |= part
         return out
 
-    def exists(self, x, var, groups=None):
+    def exists(self, x: int, var: str,
+               groups: Sequence[Sequence[int]] | None = None) -> int:
         """States that are in ``x`` after changing ``var`` (within the
         value group it is in, when ``groups`` is given)."""
         dom = self.dom[var]
@@ -287,20 +296,19 @@ class States:
                 out |= low << (i * s)
         return out
 
-    def state(self, index):
+    def state(self, index: int) -> State:
         """The variable assignment of state number ``index``."""
         return {n: self.dom[n][index // self.stride[n] % len(self.dom[n])]
                 for n in self.names}
 
 
-# --------------------------------------------------------------------------
 # the row model as stage 7 sees it
-# --------------------------------------------------------------------------
 
-def _norm_cube(cube):
+def _norm_cube(cube: dict[str, list[int]]) -> Cube:
     """rows.json cube -> {var: frozenset}; mod becomes 0 (memory) / 1."""
-    out = {}
-    for var, vals in cube.items():
+    out: Cube = {}
+    for var, given in cube.items():
+        vals: Sequence[int] = given
         if var == "mod":
             if sorted(vals) == [0, 1, 2]:
                 vals = (0,)
@@ -313,36 +321,36 @@ def _norm_cube(cube):
     return out
 
 
-def _cube_key(cube):
+def _cube_key(cube: Cube) -> tuple[tuple[str, tuple[int, ...]], ...]:
     return tuple(sorted((v, tuple(sorted(s))) for v, s in cube.items()))
 
 
 class Row:
     """One rows.json row with normalised cubes."""
 
-    def __init__(self, j):
+    def __init__(self, j: dict[str, Any]) -> None:
         self.j = j
         self.id = j["id"]
         self.space, self.map = j["space"], j["map"]
-        self.cubes = {}            # opcode -> [cube]
+        self.cubes: dict[int, list[Cube]] = {}            # opcode -> [cube]
         for m in j["match"]:
             cubes = [_norm_cube(c) for c in m["cubes"]]
             for op in m["opcodes"]:
                 self.cubes[op] = cubes
-        allc = {}
+        allc: dict[tuple[tuple[str, tuple[int, ...]], ...], Cube] = {}
         for cubes in self.cubes.values():
             for c in cubes:
                 allc[_cube_key(c)] = c
         self.all_cubes = [allc[k] for k in sorted(allc)]
         self.vars = sorted({v for c in self.all_cubes for v in c})
         self.modrm = j["shape"]["modrm"]
-        self.rec = None            # ((mask, value) memory, (mask, value) reg)
-        self.form = None           # final row id
+        self.rec: tuple[Rec, ...] | None = None   # ((mask, value) memory, (mask, value) reg)
+        self.form: int | None = None               # final row id
 
-    def imm_class(self, mode):
+    def imm_class(self, mode: int) -> int | None:
         return self.j["shape"]["imm_class"].get(str(mode))
 
-    def modes(self, op):
+    def modes(self, op: int) -> set[int]:
         """CPU modes (16, 32, 64) some cube of this opcode accepts."""
         out = set()
         for c in self.cubes[op]:
@@ -351,7 +359,7 @@ class Row:
                     out.add(MODES[m])
         return out
 
-    def label(self):
+    def label(self) -> str:
         return "%s %s/%d/%02X (row %d)" % (
             self.j["mnemonic"], self.space, self.map, min(self.cubes), self.id)
 
@@ -359,36 +367,36 @@ class Row:
 class Db:
     """rows.json plus the indexes stage 7 needs."""
 
-    def __init__(self, data):
+    def __init__(self, data: dict[str, Any]) -> None:
         self.meta = data["meta"]
         self.ids = data["ids"]
         self.rows = [Row(j) for j in data["rows"]]
-        self.doms = {}
+        self.doms: dict[str, dict[str, tuple[int, ...]]] = {}
         for space, doms in self.meta["variables"].items():
             d = {v: tuple(vals) for v, vals in doms.items()}
             d["mod"] = (0, 1)
             self.doms[space] = d
-        self.cells = collections.defaultdict(list)
+        self.cells: collections.defaultdict[Cell, list[Row]] = collections.defaultdict(list)
         for row in self.rows:
             for op in row.cubes:
                 self.cells[(row.space, row.map, op)].append(row)
         self.implies = [tuple(i) for i in self.meta.get("implies", [])]
         self.flags = self.meta["flags"]          # name -> [README flag, default]
 
-    def cell_order(self):
+    def cell_order(self) -> list[Cell]:
         return sorted(self.cells, key=lambda c: (SPACES.index(c[0]), c[1], c[2]))
 
-    def maps(self):
+    def maps(self) -> list[tuple[str, int]]:
         return sorted({c[:2] for c in self.cells},
                       key=lambda c: (SPACES.index(c[0]), c[1]))
 
 
-def load(outdir):
+def load(outdir: str | Path) -> tuple[Db, ShapeRows]:
     """-> (Db, shapes) from ``outdir``/rows.json and shapes.tsv."""
-    with open(os.path.join(outdir, "rows.json"), encoding="utf-8") as f:
+    with open(Path(outdir, "rows.json"), encoding="utf-8") as f:
         db = Db(json.load(f))
-    shapes = {}
-    with open(os.path.join(outdir, "shapes.tsv"), encoding="utf-8") as f:
+    shapes: ShapeRows = {}
+    with open(Path(outdir, "shapes.tsv"), encoding="utf-8") as f:
         head = f.readline().rstrip("\n").split("\t")
         for line in f:
             r = dict(zip(head, line.rstrip("\n").split("\t")))
@@ -397,11 +405,9 @@ def load(outdir):
     return db, shapes
 
 
-# --------------------------------------------------------------------------
 # state spaces: variables, reachability
-# --------------------------------------------------------------------------
 
-def _closure(db, space, variables):
+def _closure(db: Db, space: str, variables: Iterable[str]) -> list[str]:
     """Add the variables that the filter bits of ``variables`` and the
     reachability rules also read."""
     out = set(variables)
@@ -419,12 +425,12 @@ def _closure(db, space, variables):
     return sorted(out, key=order.index)
 
 
-def _reachable(db, st, space, mapno):
+def _reachable(db: Db, st: States, space: str, mapno: int) -> int:
     """The states that can occur (see dz_rows.reachable_boxes)."""
     out = st.full
     have = set(st.names)
 
-    def implies(a, b):
+    def implies(a: int, b: int) -> int:
         return (st.full ^ a) | b
 
     if space == "legacy":
@@ -444,14 +450,14 @@ def _reachable(db, st, space, mapno):
     return out
 
 
-def _avail_bits(space, st):
+def _avail_bits(space: str, st: States) -> list[tuple[Bit, int]]:
     """[(Bit, set of states where it is 1)] for the bits ``st`` determines."""
     have = set(st.names)
     return [(b, st.where(b.src, b.fn)) for b in LAYOUT[space]
             if set(b.src) <= have]
 
 
-def _check_vars(db):
+def _check_vars(db: Db) -> None:
     """Every variable a cube constrains must be visible in the filter word."""
     for space in SPACES:
         seen = {v for b in LAYOUT[space] for v in b.src}
@@ -464,14 +470,12 @@ def _check_vars(db):
                                      % (row.label(), sorted(bad), space))
 
 
-# --------------------------------------------------------------------------
 # validity records
-# --------------------------------------------------------------------------
 
 MOD3_BIT = 1 << 6
 
 
-def _pass_set(bits, base, mask, value):
+def _pass_set(bits: list[tuple[Bit, int]], base: int, mask: int, value: int) -> int:
     out = base
     for b, ones in bits:
         if mask >> b.pos & 1:
@@ -479,7 +483,7 @@ def _pass_set(bits, base, mask, value):
     return out
 
 
-def _record(bits, reach_h, match_h):
+def _record(bits: list[tuple[Bit, int]], reach_h: int, match_h: int) -> Rec:
     """The smallest (mask, value) whose pass set over ``reach_h`` is the
     bounding box of ``match_h`` in filter-word bits."""
     mask = value = 0
@@ -503,9 +507,9 @@ def _record(bits, reach_h, match_h):
     return mask, value
 
 
-def build_records(db):
+def build_records(db: Db) -> None:
     """Give every row its validity pair ``row.rec``."""
-    cache = {}
+    cache: dict[tuple[Any, ...], tuple[Rec, ...]] = {}
     for row in db.rows:
         key = (row.space, row.map in (0, 1),
                tuple(_cube_key(c) for c in row.all_cubes))
@@ -519,7 +523,7 @@ def build_records(db):
             if not match:
                 raise BuildError("%s matches no reachable state" % row.label())
             bits = _avail_bits(row.space, st)
-            recs = []
+            recs: list[Rec] = []
             for half in (0, 1):
                 sel = st.eq("mod", half) if "mod" in st.names else st.full
                 if not match & sel:
@@ -530,24 +534,22 @@ def build_records(db):
         row.rec = cache[key]
 
 
-# --------------------------------------------------------------------------
 # the definition: what each state of a cell must decode to
-# --------------------------------------------------------------------------
 
 class CellTruth:
     """State sets of one cell: reachable, per-row matches, error classes."""
 
-    def __init__(self, db, cell, rows):
+    def __init__(self, db: Db, cell: Cell, rows: list[Row]) -> None:
         space, mapno, op = cell
         self.space = space
-        variables = set()
+        variables: set[str] = set()
         for row in rows:
             variables |= set(row.vars)
         self.st = st = States(_closure(db, space, variables), db.doms[space])
         self.reach = reach = _reachable(db, st, space, mapno)
         self.bits = _avail_bits(space, st)
         raw = 0
-        self.match = []
+        self.match: list[int] = []
         for row in rows:
             m = 0
             for c in row.cubes[op]:
@@ -578,7 +580,7 @@ class CellTruth:
                     ERR_UD_FILTER: un & ~e_feat & ~e_mode}
         self.matched = allm
 
-    def residual(self, row):
+    def residual(self, row: Row) -> dict[int, int]:
         """-> {error class: states where the validity check of ``row`` fails
         with that class}."""
         st = self.st
@@ -602,7 +604,7 @@ class CellTruth:
                 ERR_UD_MODE: fail["m"] & ~fail["o"] & full,
                 ERR_UD_FEATURE: fail["f"] & ~fail["m"] & ~fail["o"] & full}
 
-    def good(self, i, row):
+    def good(self, i: int, row: Row) -> int:
         """States for which probing to row ``i`` gives the defined result."""
         res = self.residual(row)
         ok = self.match[i]
@@ -611,11 +613,9 @@ class CellTruth:
         return ok & self.reach
 
 
-# --------------------------------------------------------------------------
 # probe keys
-# --------------------------------------------------------------------------
 
-def _prio(bit):
+def _prio(bit: Bit) -> int:
     return (_KEY_PRIO.index(bit.name) if bit.name in _KEY_PRIO
             else len(_KEY_PRIO) + bit.pos)
 
@@ -623,14 +623,14 @@ def _prio(bit):
 class _Solver:
     """Find the probe key and table of one cell."""
 
-    def __init__(self, truth, rows):
+    def __init__(self, truth: CellTruth, rows: list[Row]) -> None:
         self.t = truth
         self.n = len(rows)
         self.bad_row = [truth.reach & ~truth.good(i, r)
                         for i, r in enumerate(rows)]
         self.bad_err = {e: truth.reach & ~s for e, s in truth.err.items()}
 
-    def content(self, q):
+    def content(self, q: int) -> Content:
         """What the table slot holding the states ``q`` must contain:
         ("r", row index), ("e", error) or None when nothing fits."""
         t = self.t
@@ -650,23 +650,23 @@ class _Solver:
                 return ("r", i)
         return None
 
-    def _slots(self, key):
+    def _slots(self, key: list[tuple[Bit, int]]) -> list[int]:
         slots = [self.t.reach]
         for _, ones in key:
             slots = [q & ~ones for q in slots] + [q & ones for q in slots]
         return slots
 
-    def _consistent(self, key):
+    def _consistent(self, key: list[tuple[Bit, int]]) -> bool:
         return all(not q or self.content(q) is not None
                    for q in self._slots(key))
 
-    def solve(self):
+    def solve(self) -> tuple[tuple[int, ...], list[Content]]:
         """-> (key positions ascending, table of contents / None)."""
         cands = sorted(self.t.bits, key=lambda bo: _prio(bo[0]))
-        key = []
+        key: list[tuple[Bit, int]] = []
         bad = [q for q in [self.t.reach] if self.content(q) is None]
         while bad:
-            best = None
+            best: tuple[int, Bit, int] | None = None
             for b, ones in cands:
                 if any(b is k for k, _ in key):
                     continue
@@ -697,11 +697,11 @@ class _Solver:
         return tuple(b.pos for b, _ in key), table
 
 
-def solve_cells(db):
+def solve_cells(db: Db) -> Solved:
     """-> {cell: (key positions, table)} with table entries ("r", index into
     the cell's rows) / ("e", error) / None (no reachable state)."""
-    cache = {}
-    out = {}
+    cache: dict[tuple[Any, ...], tuple[tuple[int, ...], list[Content]]] = {}
+    out: Solved = {}
     for cell in db.cell_order():
         rows = db.cells[cell]
         op = cell[2]
@@ -715,11 +715,10 @@ def solve_cells(db):
     return out
 
 
-# --------------------------------------------------------------------------
 # row numbering
-# --------------------------------------------------------------------------
 
-def number_rows(db, solved):
+def number_rows(db: Db, solved: Solved
+                ) -> tuple[list[Row], int, dict[Cell, int], dict[Cell, list[int]]]:
     """Cell-major numbering: the rows of every multi-row cell consecutive.
 
     -> (forms: [row] by final id - ROW_BIAS, copies: number of duplicates,
@@ -727,13 +726,15 @@ def number_rows(db, solved):
     A row that would have to sit in two different runs is duplicated; the
     copy keeps a reference to the same Row.
     """
-    forms = []
-    number = {}                   # row id -> final index (canonical copy)
-    first, offs, copies = {}, {}, 0
+    forms: list[Row] = []
+    number: dict[int, int] = {}   # row id -> final index (canonical copy)
+    first: dict[Cell, int] = {}
+    offs: dict[Cell, list[int]] = {}
+    copies = 0
     for cell in db.cell_order():
         rows = db.cells[cell]
         _, table = solved[cell]
-        order = []
+        order: list[int] = []
         for item in table:
             if item and item[0] == "r" and item[1] not in order:
                 order.append(item[1])
@@ -750,7 +751,7 @@ def number_rows(db, solved):
             base = min(have)
         else:
             base = len(forms)
-            nums = {}
+            nums: dict[int, int] = {}
             for i in order:
                 nums[i] = len(forms)
                 forms.append(rows[i])
@@ -765,16 +766,17 @@ def number_rows(db, solved):
     return forms, copies, first, offs
 
 
-def sharing_report(db):
+def sharing_report(db: Db) -> dict[str, Any]:
     """Rows that sit in more than one multi-row cell, and what the two
     plan options would cost.  -> dict of counts."""
-    lists = collections.defaultdict(list)       # row tuple -> cells
+    lists: collections.defaultdict[tuple[int, ...], list[Cell]] = \
+        collections.defaultdict(list)       # row tuple -> cells
     for cell in db.cell_order():
         rows = db.cells[cell]
         if len(rows) > 1:
             lists[tuple(r.id for r in rows)].append(cell)
-    in_cells = collections.Counter()
-    in_lists = collections.Counter()
+    in_cells: collections.Counter[int] = collections.Counter()
+    in_lists: collections.Counter[int] = collections.Counter()
     for ids, cells in lists.items():
         for i in ids:
             in_cells[i] += len(cells)
@@ -790,37 +792,36 @@ def sharing_report(db):
                 multi_cells=sum(len(c) for c in lists.values()))
 
 
-# --------------------------------------------------------------------------
 # shapes, recipes, the byte table
-# --------------------------------------------------------------------------
 
 M32 = 0xFFFFFFFF
 ROW_REC0 = 11          # row word: validity record for mod != 3
 ROW_REC1 = 18          # row word: validity record for mod == 3
 
 
-def _deposit(index, positions):
+def _deposit(index: int, positions: Sequence[int]) -> int:
     out = 0
     for i, p in enumerate(positions):
         out |= (index >> i & 1) << p
     return out
 
 
-_gather_cache = {}
+_gather_cache: dict[tuple[int, ...], tuple[int, int, int]] = {}
 
 
-def gather(positions):
+def gather(positions: Iterable[int]) -> tuple[int, int, int]:
     """(mul, shift, table length) with h = ((fw & mask) * mul) >> shift
     injective over every value of the bits ``positions``."""
     positions = tuple(positions)
     if positions in _gather_cache:
         return _gather_cache[positions]
     k = len(positions)
+    res: tuple[int, int, int] | None
     if k == 0:
         res = (0, 0, 1)
     else:
         keys = [_deposit(i, positions) for i in range(1 << k)]
-        runs = []
+        runs: list[list[int]] = []
         for p in positions:
             if runs and runs[-1][0] + runs[-1][1] == p:
                 runs[-1][1] += 1
@@ -835,14 +836,16 @@ def gather(positions):
                 break
             kk = k + extra
             shift = 32 - kk
+            perms: Iterable[Sequence[int]]
             if len(runs) <= 6:
                 perms = itertools.permutations(range(len(runs)))
             else:
                 perms = (rng.sample(range(len(runs)), len(runs))
                          for _ in range(2000))
-            trials = []
+            trials: list[int] = []
             for pm in perms:
-                tgt, mul = shift, 0
+                tgt: int = shift
+                mul: int | None = 0
                 for ri in pm:
                     p, ln = runs[ri]
                     if tgt < p:
@@ -864,10 +867,10 @@ def gather(positions):
     return res
 
 
-def _hash_table(positions, table):
+def _hash_table(positions: tuple[int, ...], table: Sequence[Any]) -> list[Any]:
     """Lay a table indexed by compact key out by the recipe's hash."""
     mul, shift, n = gather(positions)
-    out = [None] * n
+    out: list[Any] = [None] * n
     for i, v in enumerate(table):
         if v is None:
             continue
@@ -878,7 +881,8 @@ def _hash_table(positions, table):
     return out
 
 
-def _reduce(positions, table):
+def _reduce(positions: Iterable[int],
+            table: Iterable[Any]) -> tuple[tuple[int, ...], tuple[Any, ...]]:
     """Drop key bits a table does not depend on (None is a wildcard)."""
     positions = list(positions)
     table = list(table)
@@ -904,12 +908,14 @@ def _reduce(positions, table):
 SUB_COST = 2          # bytes one more shape word costs
 
 
-def _split(positions, table, first):
+def _split(positions: tuple[int, ...], table: tuple[Any, ...], first: list[int]
+           ) -> tuple[int, tuple[int, ...], tuple[Any, ...], dict[Any, bool]]:
     """Two-probe plan with the key bits ``first`` (indexes) probed first.
     -> (cost, first positions, first table, {sub key: sub}) ."""
     k = len(positions)
     rest = [i for i in range(k) if i not in first]
-    ftab, subs = [], {}
+    ftab: list[Any] = []
+    subs: dict[Any, bool] = {}
     fpos = tuple(positions[i] for i in first)
     cost = gather(fpos)[2]
     for a in range(1 << len(first)):
@@ -929,7 +935,8 @@ def _split(positions, table, first):
     return cost, fpos, tuple(ftab), subs
 
 
-def plan_shape(positions, table):
+def plan_shape(positions: Sequence[int],
+               table: Sequence[Any]) -> tuple[tuple[int, ...], tuple[Any, ...]]:
     """Choose one probe or two for a cell table.
     -> (first positions, first table with ("L", sub key) links)."""
     positions, table = _reduce(positions, table)
@@ -937,10 +944,10 @@ def plan_shape(positions, table):
     best = (flat, positions, table)
     if flat < 32:
         return best[1], best[2]
-    chosen = []
+    chosen: list[int] = []
     k = len(positions)
     while len(chosen) < k - 1:
-        step = None
+        step: tuple[int, int, tuple[int, ...], tuple[Any, ...]] | None = None
         for i in range(k):
             if i in chosen:
                 continue
@@ -957,22 +964,24 @@ def plan_shape(positions, table):
 RCP_COST = 9          # bytes of one recipe: mask, multiplier, shift
 
 
-def _widen(pos, table, wide):
+def _widen(pos: Sequence[int], table: Sequence[Any], wide: Sequence[int]) -> list[Any]:
     """Re-key a table from the bits ``pos`` to the superset ``wide``."""
     at = [wide.index(p) for p in pos]
     return [table[sum((i >> a & 1) << k for k, a in enumerate(at))]
             for i in range(1 << len(wide))]
 
 
-def _merge_recipes(nodes):
+def _merge_recipes(nodes: Iterable[tuple[Sequence[int], Sequence[Any]]]
+                   ) -> list[tuple[tuple[int, ...], list[Any]]]:
     """Move tables onto a wider recipe that already exists when the bytes
     the repeated entries cost are fewer than the recipe saved."""
-    nodes = [(tuple(pos), list(tab)) for pos, tab in nodes]
+    out = [(tuple(pos), list(tab)) for pos, tab in nodes]
     while True:
-        groups = collections.defaultdict(list)
-        for i, (pos, _) in enumerate(nodes):
+        groups: collections.defaultdict[tuple[int, ...], list[int]] = \
+            collections.defaultdict(list)
+        for i, (pos, _) in enumerate(out):
             groups[pos].append(i)
-        best = None
+        best: tuple[int, tuple[int, ...], tuple[int, ...]] | None = None
         for m in sorted(groups):
             if not m:
                 continue
@@ -983,13 +992,13 @@ def _merge_recipes(nodes):
                     if best is None or delta < best[0]:
                         best = (delta, m, m2)
         if best is None or best[0] >= 0:
-            return nodes
+            return out
         _, m, m2 = best
         for i in groups[m]:
-            nodes[i] = (m2, _widen(m, nodes[i][1], m2))
+            out[i] = (m2, _widen(m, out[i][1], m2))
 
 
-def _place(pool, table):
+def _place(pool: list[Any], table: Sequence[Any]) -> int:
     """First offset where ``table`` fits ``pool`` (None matches anything)."""
     n = len(table)
     for off in range(len(pool) + 1):
@@ -1007,10 +1016,11 @@ def _place(pool, table):
 class Selector:
     """Shapes, recipes and the byte table for all cells."""
 
-    def __init__(self, db, solved, offs):
+    def __init__(self, db: Db, solved: Solved, offs: dict[Cell, list[int]]) -> None:
         # 1. every cell's table in bytes, keyed on its probe bits
-        self.cell_shape = {}
-        tops = collections.OrderedDict()
+        self.cell_shape: dict[Cell, tuple[tuple[int, ...], tuple[Any, ...]]] = {}
+        tops: collections.OrderedDict[tuple[tuple[int, ...], tuple[Any, ...]], None] = \
+            collections.OrderedDict()
         tops[((), (0,))] = None                  # shape 0: one row, no probe
         for cell in db.cell_order():
             positions, table = solved[cell]
@@ -1020,14 +1030,17 @@ class Selector:
                                  % (cell, max(o) + 1, SEL_MAX_ROWS))
             byt = [None if t is None else o[t[1]] if t[0] == "r"
                    else SEL_ERR | t[1] for t in table]
-            key = _reduce(positions, byt)
+            key: tuple[tuple[int, ...], tuple[Any, ...]] = _reduce(positions, byt)
             if all(v in (None, 0) for v in key[1]):
                 key = ((), (0,))
             tops.setdefault(key, None)
             self.cell_shape[cell] = key
         # 2. one probe or two
-        subs = collections.OrderedDict()
-        plans = collections.OrderedDict()
+        subs: collections.OrderedDict[tuple[tuple[int, ...], tuple[Any, ...]], int] = \
+            collections.OrderedDict()
+        plans: collections.OrderedDict[tuple[tuple[int, ...], tuple[Any, ...]],
+                                       tuple[tuple[int, ...], tuple[Any, ...]]] = \
+            collections.OrderedDict()
         for key in tops:
             fpos, ftab = plan_shape(*key)
             for v in ftab:
@@ -1039,7 +1052,7 @@ class Selector:
                              % len(subs))
         self.ntop = len(plans)
         self.top_id = {key: i for i, key in enumerate(plans)}
-        nodes = []                               # (positions, byte table)
+        nodes: list[tuple[Sequence[int], Sequence[Any]]] = []   # (positions, byte table)
         for fpos, ftab in plans.values():
             nodes.append((fpos, [SEL_LINK | subs[v[1]] if isinstance(v, tuple)
                                  else v for v in ftab]))
@@ -1048,12 +1061,12 @@ class Selector:
             1 for cell, key in self.cell_shape.items()
             if any(isinstance(v, tuple) for v in plans[key][1]))
         self.recipes_before_merge = len({pos for pos, _ in nodes})
-        nodes = _merge_recipes(nodes)
+        merged = _merge_recipes(nodes)
         # 3. recipes
-        self.recipes = []                        # (mask, mul, shift)
-        rid = {}
-        laid = []
-        for pos, tab in nodes:
+        self.recipes: list[tuple[int, int, int]] = []   # (mask, mul, shift)
+        rid: dict[tuple[int, int, int], int] = {}
+        laid: list[tuple[int, list[Any]]] = []
+        for pos, tab in merged:
             mul, shift, _ = gather(pos)
             rcp = (sum(1 << p for p in pos), mul, shift)
             if rcp not in rid:
@@ -1061,8 +1074,8 @@ class Selector:
                 self.recipes.append(rcp)
             laid.append((rid[rcp], _hash_table(pos, tab)))
         # 4. the byte table, overlapped
-        pool = [0]
-        offsets = [None] * len(laid)
+        pool: list[Any] = [0]
+        offsets: list[int | None] = [None] * len(laid)
         offsets[0] = 0
         for i in sorted(range(1, len(laid)), key=lambda i: (-len(laid[i][1]), i)):
             tab = laid[i][1]
@@ -1076,13 +1089,13 @@ class Selector:
         self.shapes = [(laid[i][0], offsets[i]) for i in range(len(laid))]
         self.raw_bytes = sum(len(t) for _, t in laid)
 
-    def probe(self, shape, fw):
+    def probe(self, shape: int, fw: int) -> int:
         """The sel byte shape ``shape`` gives for filter word ``fw``."""
         r, off = self.shapes[shape]
         mask, mul, shift = self.recipes[r]
         return self.sel[off + (((fw & mask) * mul & M32) >> shift)]
 
-    def select(self, first, shape, fw):
+    def select(self, first: int, shape: int, fw: int) -> int:
         """Root entry + filter word -> candidate row or error row."""
         t = self.probe(shape, fw)
         if t & SEL_LINK:
@@ -1090,11 +1103,9 @@ class Selector:
         return t & 7 if t >= SEL_ERR else first + t
 
 
-# --------------------------------------------------------------------------
 # length tier
-# --------------------------------------------------------------------------
 
-def mrm_table():
+def mrm_table() -> list[int]:
     """mrm[a16 << 5 | mod << 3 | rm] (PLAN 5.4)."""
     out = []
     for a16 in (0, 1):
@@ -1120,7 +1131,7 @@ MRM_PLAN = (                 # the constants PLAN 7.2 states
     + [0x01] * 6 + [0x43, 0x01] + [0x02] * 8 + [0x03] * 8 + [0x81] * 8)
 
 
-def imm_sizes(ks):
+def imm_sizes(ks: int) -> list[int]:
     """Byte length of each immediate class in size state ``ks``:
     bit 0 operand-size prefix, bit 1 prefix 67, bits 3:2 CPU mode + W
     (0 16-bit, 1 32-bit, 2 64-bit, 3 64-bit with W), bit 4 DZ_F_AMD."""
@@ -1139,9 +1150,9 @@ def imm_sizes(ks):
     return [0, 1, 2, iz, osz, 3, 2 + iz, asz, 1, relz, 2, 8, 4, 1, iz, 0]
 
 
-def imm_k_table():
+def imm_k_table() -> list[int]:
     """imm_k: 32 size states x (lo, hi), one nibble per immediate class."""
-    out = []
+    out: list[int] = []
     for ks in range(32):
         word = sum(n << (4 * c) for c, n in enumerate(imm_sizes(ks)))
         out += [word & M32, word >> 32]
@@ -1155,9 +1166,10 @@ IMM_K_PLAN = {               # size state -> word, from PLAN 7.2
 }
 
 
-def pfx_tables():
+def pfx_tables() -> tuple[list[int], list[int]]:
     """pfx_set / pfx_clr, index = prefix code + 11 * (64-bit mode)."""
-    sets, clrs = [], []
+    sets: list[int] = []
+    clrs: list[int] = []
     for m64 in (0, 1):
         for code in range(11):
             s = c = 0
@@ -1195,7 +1207,7 @@ _SLOW_RULES = collections.OrderedDict((
 ))
 
 
-def _prove_slow_kind(db, cell, modes):
+def _prove_slow_kind(db: Db, cell: Cell, modes: Iterable[int]) -> int:
     """The slow kind whose rule reproduces the shape of every row of
     ``cell`` in the CPU modes ``modes``."""
     doms = db.doms[cell[0]]
@@ -1223,9 +1235,9 @@ def _prove_slow_kind(db, cell, modes):
 class Length:
     """lt, sm and the constants of the length tier."""
 
-    def __init__(self, db, shapes):
+    def __init__(self, db: Db, shapes: ShapeRows) -> None:
         self.db, self.shapes = db, shapes
-        self.esc_fallback = None
+        self.esc_fallback: int | None = None
         maps = db.maps()
         self.root_row = {sm: i for i, sm in enumerate(maps)}
         need = {("legacy", 0), ("legacy", 1), ("legacy", 2), ("legacy", 3),
@@ -1236,7 +1248,7 @@ class Length:
         self.lt_names = ["legacy map 0, 16/32-bit", "legacy map 0, 64-bit",
                          "legacy map 1"]
         code = {("legacy", 0): 0x20, ("legacy", 1): 0x22}
-        self.uniform = {}
+        self.uniform: dict[tuple[str, int], int] = {}
         for sm in maps:
             if sm in code:
                 continue
@@ -1249,7 +1261,7 @@ class Length:
             if sm in code:
                 continue
             own = self._plain_row(sm)
-            sib = None
+            sib: list[int | None] | None = None
             if sm[0] in ("vex", "evex"):
                 other = ("evex" if sm[0] == "vex" else "vex", sm[1])
                 if other in self.root_row:
@@ -1267,7 +1279,7 @@ class Length:
             code[sm] = 0x20 + idx
         self.lt = [v for row in rows for v in row]
         self.lt_rows = len(rows)
-        self.sm = []
+        self.sm: list[int] = []
         for space in range(4):
             for mapno in range(16):
                 sm = (SPACES[space], mapno)
@@ -1277,12 +1289,12 @@ class Length:
                     self.sm.append(CAT_NONE << 5 | NONE_OPCODE | 0xFF << 8)
         self.sm_code = code
 
-    # -- one cell ---------------------------------------------------------
-    def _entry(self, cell, modes):
+    # one cell
+    def _entry(self, cell: Cell, modes: Iterable[int]) -> int | None:
         """The shape byte of ``cell`` over the CPU modes ``modes`` (those
         the cell has rows in), or None when it has none."""
         per_mode = self.shapes.get(cell, {})
-        got = []
+        got: list[int] = []
         for mode in modes:
             r = per_mode.get(mode)
             if r is None:
@@ -1310,19 +1322,19 @@ class Length:
                              "CPU modes %s that share an lt row" % (cell + (modes,)))
         return got[0]
 
-    def _plain_row(self, sm):
+    def _plain_row(self, sm: tuple[str, int]) -> list[int | None]:
         """256 shape bytes of a map judged over all CPU modes; None where
         the cell has no row."""
         return [self._entry(sm + (op,), MODES) for op in range(256)]
 
-    def _fallback(self, entry, what):
+    def _fallback(self, entry: int | None, what: str) -> None:
         if entry is None:
             raise BuildError("%s has no legacy row to fall back to" % what)
         if self.esc_fallback not in (None, entry):
             raise BuildError("escape candidates fall back to different shapes")
         self.esc_fallback = entry
 
-    def _map0(self, modes):
+    def _map0(self, modes: tuple[int, ...]) -> list[int]:
         m64 = modes == (64,)
         row = []
         cells = self.db.cells
@@ -1358,7 +1370,7 @@ class Length:
                 row.append(CAT_NONE << 5 | (NONE_MODE if other else NONE_OPCODE))
         return row
 
-    def _map1(self):
+    def _map1(self) -> list[int]:
         row = []
         for op in range(256):
             e = self._entry(("legacy", 1, op), MODES)
@@ -1373,7 +1385,7 @@ class Length:
                 row.append(e if e is not None else CAT_NONE << 5 | NONE_OPCODE)
         return row
 
-    def fast_max(self):
+    def fast_max(self) -> int:
         """Longest instruction the PLAN 7.2 fast path can report."""
         worst = 0
         mrm = max(max(v & 15 for v in mrm_table()), 2 + 4)   # SIB base 5, mod 0
@@ -1392,11 +1404,9 @@ class Length:
         return worst
 
 
-# --------------------------------------------------------------------------
 # row words and classes
-# --------------------------------------------------------------------------
 
-def _prop_values(table):
+def _prop_values(table: dict[str, Any]) -> list[Any]:
     if "is" in table:
         return [table["is"]]
     return [v for _, v in table["cases"]]
@@ -1411,8 +1421,9 @@ class Classes:
     VAL_SHIFT = 19
     EVEX_KIND = {None: 0, "avx512": 1, "vex-promoted": 2, "apx": 3, "scc": 4}
 
-    def __init__(self, db, forms):
-        osz, d8 = set(), set()
+    def __init__(self, db: Db, forms: list[Row]) -> None:
+        osz: set[tuple[str, ...]] = set()
+        d8: set[tuple[tuple[str, int], ...]] = set()
         raw = []
         for row in forms:
             props = row.j["props"]
@@ -1441,21 +1452,22 @@ class Classes:
         self.d8 = sorted(d8)
         if self.osz[0] != () or self.d8[0] != ():
             raise BuildError("no row with the default operand size / no tuple")
-        self.recs = [(0, 0)]                 # validity record 0 always passes
-        self.vals = [(0, 0)]                 # validity class: (memory, reg)
-        rec_id, val_id = {(0, 0): 0}, {(0, 0): 0}
+        self.recs: list[Rec] = [(0, 0)]      # validity record 0 always passes
+        self.vals: list[tuple[int, ...]] = [(0, 0)]   # validity class: (memory, reg)
+        rec_id: dict[Rec, int] = {(0, 0): 0}
+        val_id: dict[tuple[int, ...], int] = {(0, 0): 0}
         self.words = [0]                     # class 0: error rows
         word_id = {0: 0}
-        self.row_class = []
-        self.row_attr = []
+        self.row_class: list[int] = []
+        self.row_attr: list[int] = []
         for row, a in zip(forms, raw):
-            pair = []
+            ids = []
             for rec in row.rec:
                 if rec not in rec_id:
                     rec_id[rec] = len(self.recs)
                     self.recs.append(rec)
-                pair.append(rec_id[rec])
-            pair = tuple(pair)
+                ids.append(rec_id[rec])
+            pair = tuple(ids)
             if pair not in val_id:
                 val_id[pair] = len(self.vals)
                 self.vals.append(pair)
@@ -1478,18 +1490,17 @@ class Classes:
         self.rv = [v for rec in self.recs for v in rec]
 
 
-# --------------------------------------------------------------------------
 # root
-# --------------------------------------------------------------------------
 
-def _bits(n):
+def _bits(n: int) -> int:
     """Bits needed for values 0 .. n - 1."""
     return max(1, (n - 1).bit_length())
 
 
-def root_tables(db, length, first, sel, shape_shift):
+def root_tables(db: Db, length: Length, first: dict[Cell, int], sel: Selector,
+                shape_shift: int) -> tuple[list[Any], list[int], int, list[list[int]]]:
     """-> (rix, pool, distinct blocks).  Entry = first row | shape << 12."""
-    grid = []
+    grid: list[list[int]] = []
     for sm in db.maps():
         row = []
         for op in range(256):
@@ -1500,13 +1511,14 @@ def root_tables(db, length, first, sel, shape_shift):
             else:
                 row.append(ERR_UD_OPCODE)
         grid.append(row)
-    blocks = collections.OrderedDict()
+    blocks: collections.OrderedDict[tuple[int, ...], int | None] = collections.OrderedDict()
     for row in grid:
         for i in range(0, 256, 8):
             blocks.setdefault(tuple(row[i:i + 8]), None)
-    pool = []
-    for b in sorted(blocks, key=lambda b: (-sum(1 for x in b if x != ERR_UD_OPCODE), b)):
-        b = list(b)
+    pool: list[int] = []
+    for block in sorted(blocks,
+                        key=lambda b: (-sum(1 for x in b if x != ERR_UD_OPCODE), b)):
+        b = list(block)
         for off in range(len(pool) + 1):
             ov = min(8, len(pool) - off)
             if pool[off:off + ov] == b[:ov]:
@@ -1517,11 +1529,9 @@ def root_tables(db, length, first, sel, shape_shift):
     return rix, pool, len(blocks), grid
 
 
-# --------------------------------------------------------------------------
 # the result
-# --------------------------------------------------------------------------
 
-def pack_bits(values, width):
+def pack_bits(values: Sequence[int], width: int) -> list[int]:
     """LSB-first bit stream of ``width``-bit values, plus 3 slack bytes so
     that any entry can be read with one unaligned 32-bit load."""
     acc = 0
@@ -1533,7 +1543,7 @@ def pack_bits(values, width):
     return list(acc.to_bytes(n, "little"))
 
 
-def unpack_bits(data, width, index):
+def unpack_bits(data: Sequence[int], width: int, index: int) -> int:
     """Entry ``index`` of a pack_bits stream, read the way the C reads it.
     Width 0: a natural-width array, entry ``index`` as it stands."""
     if not width:
@@ -1546,15 +1556,36 @@ def unpack_bits(data, width, index):
 class Tables:
     """Everything stages 7 and 8 produce."""
 
-    def __init__(self):
-        self.arrays = collections.OrderedDict()    # name -> (ctype, values)
-        self.defines = collections.OrderedDict()   # name -> (value, comment)
-        self.notes = []                            # report lines
-        self.checks = []                           # (label, ok, note)
-        self.sizes = collections.OrderedDict()
-        self.errors = []
+    def __init__(self) -> None:
+        # name -> (ctype, values)
+        self.arrays: collections.OrderedDict[str, tuple[str, list[int]]] = \
+            collections.OrderedDict()
+        # name -> (value, comment)
+        self.defines: collections.OrderedDict[str, tuple[Any, str]] = collections.OrderedDict()
+        self.notes: list[str] = []                     # report lines
+        self.checks: list[tuple[str, bool, str]] = []  # (label, ok, note)
+        self.sizes: collections.OrderedDict[str, int] = collections.OrderedDict()
+        self.errors: list[str] = []
+        # set by build()
+        self.db: Db
+        self.forms: list[Row]
+        self.sel: Selector
+        self.length: Length
+        self.classes: Classes
+        self.first: dict[Cell, int]
+        self.offs: dict[Cell, list[int]]
+        self.solved: Solved
+        self.grid: list[list[int]]
+        self.widths: dict[str, int]
+        self.logical_widths: dict[str, int]
+        self.packing: list[tuple[str, int, int, int, int, str]]
+        self.validity_direct: int
+        self.share: dict[str, Any]
+        self.copies: int
+        self.stats: collections.OrderedDict[str, int]
+        self.verified_states: int
 
-    def check(self, label, ok, note=""):
+    def check(self, label: str, ok: Any, note: str = "") -> None:
         self.checks.append((label, bool(ok), note))
         if not ok:
             self.errors.append("[stage 8] %s%s" % (label, " - " + note if note else ""))
@@ -1563,13 +1594,13 @@ class Tables:
 _CTYPE_BYTES = {"dz_u8": 1, "dz_u16": 2, "dz_u32": 4, "dz_u64": 8}
 
 
-def osz_word(names):
+def osz_word(names: Iterable[str]) -> int:
     """Operand-size policy -> dz_u16 of eight 2-bit fields, log2 of the
     operand size in bytes.  Field index: mode * 2 + operand-size prefix,
     + 2 with W in 64-bit mode.  The rules are XED's OSZ_NONTERM followed by
     the policy's nonterminals (datafiles/xed-eOSZ.txt)."""
-    names = set(names)
-    unknown = names - {"CR_WIDTH", "REFINING66", "IGNORE66", "DF64", "FORCE64",
+    nameset = set(names)
+    unknown = nameset - {"CR_WIDTH", "REFINING66", "IGNORE66", "DF64", "FORCE64",
                        "IMMUNE66", "IMMUNE66_LOOP64", "IMMUNE_REXW"}
     if unknown:
         raise BuildError("operand-size policy %s has no rule" % sorted(unknown))
@@ -1581,17 +1612,17 @@ def osz_word(names):
             size = 3 if w else 1 if p66 else 2
         else:
             size = (1 if mode == 0 else 2) ^ (3 if p66 else 0)
-        if names & {"REFINING66", "IGNORE66"}:
+        if nameset & {"REFINING66", "IGNORE66"}:
             size = 3 if mode == 2 and w else 1 if mode == 0 else 2
-        if "IMMUNE66" in names:
+        if "IMMUNE66" in nameset:
             size = 3 if mode == 2 and w else 2
-        if "IMMUNE_REXW" in names and mode == 2:
+        if "IMMUNE_REXW" in nameset and mode == 2:
             size = 1 if p66 and not w else 2
-        if "DF64" in names and mode == 2:
+        if "DF64" in nameset and mode == 2:
             size = 1 if p66 and not w else 3
-        if names & {"FORCE64", "IMMUNE66_LOOP64"} and mode == 2:
+        if nameset & {"FORCE64", "IMMUNE66_LOOP64"} and mode == 2:
             size = 3
-        if "CR_WIDTH" in names:
+        if "CR_WIDTH" in nameset:
             size = 3 if mode == 2 else 2
         word |= size << 2 * state
     return word
@@ -1601,7 +1632,7 @@ D8_W = 1 << 12          # d8 word: one more doubling with W in 64-bit mode
 D8_BCST = 1 << 13       # d8 word: field 3 applies when EVEX.b is set
 
 
-def d8_word(tup):
+def d8_word(tup: tuple[tuple[str, int], ...]) -> int:
     """disp8*N tuple -> dz_u16: four 3-bit fields holding log2 N for
     L'L = 0, 1, 2 and for an embedded broadcast, then D8_W and D8_BCST.
     N = NELEM * ELEMENT_SIZE / 8 of XED's NELEM_* tables
@@ -1612,9 +1643,10 @@ def d8_word(tup):
     sizes = sorted(e for _, e in tup)
     for name, esize in tup:
         e = esize.bit_length() - 4                  # log2 of the element bytes
-        frac = {"FULL": 0, "FULLMEM": 0, "HALF": 1, "HALFMEM": 1, "QUARTER": 2,
+        frac: dict[str, int] = {"FULL": 0, "FULLMEM": 0, "HALF": 1, "HALFMEM": 1, "QUARTER": 2,
                 "QUARTERMEM": 2, "EIGHTHMEM": 3}
         fixed = {"ONE": 0, "TUPLE2": 1, "TUPLE4": 2, "TUPLE8": 3, "TUPLE1_4X": 2}
+        bc: int | None
         if name in frac:
             if esize & (esize - 1) or (name in ("FULL", "HALF", "QUARTER")
                                        and esize < 8):
@@ -1645,7 +1677,7 @@ def d8_word(tup):
     raise BuildError("disp8 tuples %s have no common rule" % (tup,))
 
 
-def build(db, shapes, log=lambda s: None):
+def build(db: Db, shapes: ShapeRows, log: Callable[[str], None] = lambda s: None) -> Tables:
     """Run stages 7 and 8.  -> Tables."""
     T = Tables()
     _check_vars(db)
@@ -1662,7 +1694,7 @@ def build(db, shapes, log=lambda s: None):
     T.db, T.forms, T.sel, T.length, T.classes = db, forms, sel, length, classes
     T.first, T.offs, T.solved = first, offs, solved
 
-    # ---- widths -----------------------------------------------------------
+    # widths
     row_bits = _bits(nrow)
     shape_bits = _bits(sel.ntop)
     root_bits = 12 + shape_bits
@@ -1680,12 +1712,12 @@ def build(db, shapes, log=lambda s: None):
     # row word, one natural load per row: [10:0] mnemonic, [17:11] validity
     # record for mod != 3, [24:18] for mod == 3, [63:32] class word.  The
     # class index of the packed layout is not needed once the word is inline.
-    row_words = []
+    row_words: list[int] = []
     for m, c in zip(mnem, rowcls):
         w = classes.words[c]
         v = w >> Classes.VAL_SHIFT
-        row_words.append(m | classes.vp[2 * v] << ROW_REC0 | classes.vp[2 * v + 1] << ROW_REC1
-                         | w << 32)
+        row_words.append(m | classes.vp[2 * v] << ROW_REC0
+                         | classes.vp[2 * v + 1] << ROW_REC1 | w << 32)
     shp_words = [r | off << rcp_bits for r, off in sel.shapes]
     sets, clrs = pfx_tables()
 
@@ -1780,10 +1812,10 @@ def build(db, shapes, log=lambda s: None):
     T.widths = dict(row=0, root=0, rix=0, shp=shp_packed, rcp=rcp_bits, mnem=mn_bits)
     T.logical_widths = dict(row=rw_bits, root=root_bits, rix=rix_bits)
 
-    def packed(n, w):
+    def packed(n: int, w: int) -> int:
         return (n * w + 7) // 8 + 3
 
-    def aligned(n, w):
+    def aligned(n: int, w: int) -> int:
         return n * (1 if w <= 8 else 2 if w <= 16 else 3 if w <= 24 else 4)
 
     # (table, entries, bits, bytes bit-packed, bytes byte-aligned, chosen)
@@ -1802,7 +1834,7 @@ def build(db, shapes, log=lambda s: None):
         T.sizes[name] = len(values) * _CTYPE_BYTES[ctype]
     log("tables")
 
-    # ---- report -----------------------------------------------------------
+    # report
     share = sharing_report(db)
     T.share = share
     T.copies = copies
@@ -1824,11 +1856,9 @@ def build(db, shapes, log=lambda s: None):
     return T
 
 
-# --------------------------------------------------------------------------
 # stage 8
-# --------------------------------------------------------------------------
 
-def _lookup_root(T, sm_index, op):
+def _lookup_root(T: Tables, sm_index: int, op: int) -> int:
     """Read the root entry the way the C does: sm -> rix -> root."""
     A = T.arrays
     r = A["sm"][1][sm_index] >> 8
@@ -1836,7 +1866,7 @@ def _lookup_root(T, sm_index, op):
     return unpack_bits(A["root"][1], T.widths["root"], off + (op & 7))
 
 
-def _shape_of(T, shape):
+def _shape_of(T: Tables, shape: int) -> tuple[int, int, int, int]:
     A = T.arrays
     if T.widths["shp"]:
         w = unpack_bits(A["shp"][1], T.widths["shp"], shape)
@@ -1847,7 +1877,8 @@ def _shape_of(T, shape):
             w >> T.widths["rcp"])
 
 
-def _probe_sets(T, truth, shape, base):
+def _probe_sets(T: Tables, truth: CellTruth, shape: int,
+                base: int) -> Iterable[tuple[int, int]]:
     """[(sel byte, states)]: the states of ``base`` by the byte that shape
     ``shape`` of the emitted arrays gives them.
 
@@ -1861,7 +1892,7 @@ def _probe_sets(T, truth, shape, base):
     positions = [p for p in range(32) if mask >> p & 1]
     known = [p for p in positions if p in byname]
     free = [p for p in positions if p not in byname]
-    out = collections.defaultdict(int)
+    out: collections.defaultdict[int, int] = collections.defaultdict(int)
     for i in range(1 << len(known)):
         q = base
         key = _deposit(i, known)
@@ -1881,7 +1912,8 @@ def _probe_sets(T, truth, shape, base):
     return out.items()
 
 
-def verify_cell(T, cell, rows):
+def verify_cell(T: Tables, cell: Cell,
+                rows: list[Row]) -> list[str] | tuple[list[str], int]:
     """Replay the emitted arrays over every reachable state of ``cell``.
     -> list of error texts (empty when every state decodes as defined)."""
     db = T.db
@@ -1889,8 +1921,8 @@ def verify_cell(T, cell, rows):
     sm_index = SPACES.index(cell[0]) << 4 | cell[1]
     nd = _lookup_root(T, sm_index, cell[2])
     first, shape = nd & 0xFFF, nd >> 12
-    got = collections.defaultdict(int)            # final row -> states
-    cand = collections.defaultdict(int)
+    got: collections.defaultdict[int, int] = collections.defaultdict(int)  # final row -> states
+    cand: collections.defaultdict[int, int] = collections.defaultdict(int)
     for byte, q in _probe_sets(T, truth, shape, truth.reach):
         if byte & SEL_LINK:
             for b2, q2 in _probe_sets(T, truth, T.sel.ntop + (byte & 0x7F), q):
@@ -1899,7 +1931,7 @@ def verify_cell(T, cell, rows):
                 cand[b2] |= q2
         else:
             cand[byte] |= q
-    by_form = {}
+    by_form: dict[int, tuple[int, Row]] = {}
     for i, row in enumerate(rows):
         by_form[T.first[cell] + T.offs[cell][i]] = (i, row)
     feat, modeb = fw_masks(cell[0])
@@ -1949,7 +1981,7 @@ def verify_cell(T, cell, rows):
     return errors, truth.reach.bit_count()
 
 
-def verify(T, log=lambda s: None):
+def verify(T: Tables, log: Callable[[str], None] = lambda s: None) -> None:
     """Stage 8: assertions on everything emitted."""
     db, A, sel, length, classes = T.db, T.arrays, T.sel, T.length, T.classes
     nrow = len(T.forms) + ROW_BIAS
@@ -2007,7 +2039,7 @@ def verify(T, log=lambda s: None):
         and len(classes.recs) <= 256 and max(classes.vp) < len(classes.recs),
         "%d classes, %d validity classes, %d records" % (
             len(classes.words), len(classes.vals), len(classes.recs)))
-    def row_word(i):
+    def row_word(i: int) -> int:
         w = classes.words[classes.row_class[i]]
         v = w >> Classes.VAL_SHIFT
         return (db.ids.index(T.forms[i].j["mnemonic"]) | classes.vp[2 * v] << ROW_REC0
@@ -2040,7 +2072,7 @@ def verify(T, log=lambda s: None):
                 bad.append(r.label())
     T.check("every folded row's 16 mnemonic ids are consecutive", not bad,
             ", ".join(bad[:4]))
-    kinds = collections.defaultdict(set)
+    kinds: collections.defaultdict[str, set[int]] = collections.defaultdict(set)
     for r, a in zip(T.forms, classes.row_attr):
         kinds[r.j["mnemonic"]].add(a >> 5 & 7)
     both = [m for m, k in kinds.items() if 1 in k and 4 in k]
@@ -2125,8 +2157,9 @@ def verify(T, log=lambda s: None):
     log("assertions")
 
     # the selector, exhaustively
-    cache = {}
-    errors, states, cells = [], 0, 0
+    cache: dict[tuple[Any, ...], list[str] | tuple[list[str], int]] = {}
+    errors: list[str] = []
+    states, cells = 0, 0
     for cell in db.cell_order():
         rows = db.cells[cell]
         op = cell[2]
@@ -2154,17 +2187,22 @@ def verify(T, log=lambda s: None):
     log("selector states")
 
 
-# --------------------------------------------------------------------------
 # stand-alone
-# --------------------------------------------------------------------------
 
-def main(argv):
+def main(argv: list[str]) -> int:
     import time
     outdir = argv[1] if len(argv) > 1 else "build"
     t0 = time.perf_counter()
-    db, shapes = load(outdir)
-    T = build(db, shapes, lambda s: print("  %-22s %6.1f s" % (
-        s, time.perf_counter() - t0)))
+    try:
+        db, shapes = load(outdir)
+        T = build(db, shapes, lambda s: print("  %-22s %6.1f s" % (
+            s, time.perf_counter() - t0)))
+    except BuildError as e:
+        print("dz_sel: build error: %s" % e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("dz_sel: %s" % e, file=sys.stderr)
+        return 1
     for label, ok, note in T.checks:
         print("  %-4s %s%s" % ("ok" if ok else "FAIL", label,
                                " - " + note if note else ""))
@@ -2175,8 +2213,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv))
-    except BuildError as e:
-        print("dz_sel: build error: %s" % e, file=sys.stderr)
-        sys.exit(1)
+    sys.exit(main(sys.argv))

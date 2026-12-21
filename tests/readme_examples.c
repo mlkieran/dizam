@@ -1,5 +1,7 @@
-/* Every code example in README.md, compiled against the declarations.
- * Compile-only: the library functions are not implemented yet. */
+/*
+ * Every code example in README.md, compiled against the declarations.
+ * Compile-only: the library functions are not implemented yet.
+ */
 #define DZ_CFG_NAME_LOOKUP
 #include "../dizam.h"
 
@@ -9,6 +11,7 @@ static dz_u64 branch_to, data_at;
 int ex_len(const void *ptr, dz_usize avail)
 {
 	int n = dz_len(ptr, avail, DZ_64);
+
 	if (n < 0)
 		return n;
 	return n;
@@ -106,7 +109,7 @@ int ex_enc(const void *src, dz_usize avail)
 	n = dz_enc_at(b, sizeof(b), DZ_64, 0x1000, DZ_MN_JMP | DZ_LONG, dz_to(0x1000));
 	n = dz_enc_at(b, sizeof(b), DZ_64, 0x1000, DZ_MN_MOV, DZ_RAX, dz_mem_rip(8, 0x1017));
 	n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_MOV, DZ_RAX,
-	           dz_seg(dz_mem(8, DZ_RBX, DZ_RCX, 4, 16), DZ_GS));
+		   dz_seg(dz_mem(8, DZ_RBX, DZ_RCX, 4, 16), DZ_GS));
 	n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_MOV, DZ_RAX, dz_ptr(8, dz_reg(DZ_R_RSP), 0));
 	n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_MOV, DZ_RAX, dz_mem(8, DZ_NONE, DZ_RCX, 8, 0));
 	n = dz_mnem_find("mov", 3);
@@ -150,8 +153,7 @@ int ex_asm(const void *data, dz_u32 data_sz)
 	return n;
 }
 
-int make_tramp(dz_u8 *fn, dz_usize fn_avail, dz_u8 *tramp, dz_usize tramp_cap,
-               dz_u64 hook_addr)
+int make_tramp(dz_u8 *fn, dz_usize fn_avail, dz_u8 *tramp, dz_usize tramp_cap, dz_u64 hook_addr)
 {
 	dz_u64 fn_addr = (dz_u64)(dz_usize)fn;
 	dz_u64 tr_addr = (dz_u64)(dz_usize)tramp;
@@ -186,10 +188,12 @@ void ex_avx(const struct dz_insn *pi)
 	dz_enc(b, sizeof(b), DZ_64, DZ_MN_ADD | DZ_NF, DZ_RAX, DZ_RBX, DZ_RCX);
 	dz_enc(b, sizeof(b), DZ_64, DZ_MN_CCMPB | DZ_DFV(8), DZ_RAX, DZ_RBX);
 	if ((insn.enc >> 4) == DZ_ENC_EVEX) {
-		mask    = DZ_X_MASK(&insn);
+		mask = DZ_X_MASK(&insn);
 		zeroing = DZ_X_Z(&insn);
-		bits    = DZ_VL(&insn);
-		(void)mask; (void)zeroing; (void)bits;
+		bits = DZ_VL(&insn);
+		(void)mask;
+		(void)zeroing;
+		(void)bits;
 	}
 	(void)dz_version();
 }

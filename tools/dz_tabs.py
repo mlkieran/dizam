@@ -10,7 +10,9 @@ the decoder is written against, and one object
 
 whose members are integer arrays with positional initialisers only (valid
 C99 and C++11, no pointers, no relocations).  Members are ordered by element
-size so the struct has no interior padding.
+size so the struct has no interior padding.  The text is laid out as the
+repository's .clang-format leaves it (dz_ctext.py), except the initialiser
+data, which is fenced with /* clang-format off */ and /* clang-format on */.
 
 ``splice(path, text)`` replaces the region in the header.
 ``parse(text)`` reads the defines and arrays back out of a header; it is
@@ -18,9 +20,20 @@ what tests/tab_check.py uses, and ``emit`` is checked against it.
 ``dump(T, path)`` writes the same arrays plus the generator's metadata as
 JSON (for people and tools; the tests read the header).
 """
+from __future__ import annotations
+
 import collections
 import json
 import re
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dz_ctext  # noqa: E402
+
+if TYPE_CHECKING:
+    from dz_sel import Tables
 
 BEGIN = "/* DZ_TABLES_BEGIN */"
 END = "/* DZ_TABLES_END */"
@@ -53,7 +66,7 @@ class EmitError(Exception):
     """The header or the tables cannot be spliced."""
 
 
-def _fmt(ctype, name, v):
+def _fmt(ctype: str, name: str, v: int) -> str:
     if ctype == "dz_u32":
         return "0x%08xu" % v
     if ctype == "dz_u64":
@@ -62,12 +75,13 @@ def _fmt(ctype, name, v):
     return "0x%0*x" % (2 * _BYTES[ctype], v)
 
 
-def _array(name, ctype, values):
+def _array(name: str, ctype: str, values: list[int]) -> list[str]:
+    """One member's initialiser, as lines of at most 100 columns."""
     lines = ["\t/* %s: %s */" % (name, _ABOUT.get(name, "")), "\t{"]
     cur = "\t"
     for i, v in enumerate(values):
         item = _fmt(ctype, name, v) + ("," if i + 1 < len(values) else "")
-        if len(cur.expandtabs(8)) + 1 + len(item) > 78 and cur.strip():
+        if len(cur.expandtabs(8)) + 8 + len(item) > 100 and cur.strip():
             lines.append("\t" + cur.rstrip())
             cur = "\t"
         cur += item + " "
@@ -76,7 +90,7 @@ def _array(name, ctype, values):
     return lines
 
 
-def _comment(T, meta):
+def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
     s = T.stats
     cl = T.classes
     c = [
@@ -169,85 +183,98 @@ ACCESS = "/* table access: the only code that knows the layout */"
 ACCESS_END = "/* table access: end */"
 
 
-def _accessors(T):
+def _accessors(T: Tables) -> list[str]:
     """The accessor macros: every read of a table by the hand-written code.
     A change of packing is a change here and nowhere else.  Macros only (no
     braces: ``parse`` counts the initialiser groups); DZ__LD32 and DZ__X32
     come from the hand-written part of the header."""
     W = T.widths
 
-    def bits(member, width, index):
+    def bits(member: str, width: int, index: str) -> str:
         return "DZ__T_BITS(%s, 0x%x, %s)" % (member, width, index)
+
+    def group(*rows: tuple[str, str]) -> list[str]:
+        return dz_ctext.defines([(name, body, "") for name, body in rows])
 
     shp = bits("shp", W["shp"], "(s)") if W["shp"] else "((dz_u32)DZ__TAB.shp[s])"
     mn = (1 << W["mnem"]) - 1
+    bcst = T.defines["DZ__D8_BCST"][0].bit_length() - 1
+    d8w = T.defines["DZ__D8_W"][0].bit_length() - 1
     if W["row"] or W["root"] or W["rix"]:
         raise EmitError("row, root and rix must be natural-width arrays")
-    lines = [
-        "",
-        ACCESS,
-        "/* entry i of a member of w-bit entries packed from bit 0 upwards */",
+    lines = ["", ACCESS, "/* entry i of a member of w-bit entries packed from bit 0 upwards */"]
+    lines += [
         "#define DZ__T_BITS(m, w, i) \\",
         "\t((DZ__LD32(DZ__TAB.m + (((i) * (w)) >> 3)) >> (((i) * (w)) & 7)) & ((1u << (w)) - 1))",
         "/* length tier: plain indexing */",
-        "#define DZ__T_LT(row, op)    ((dz_u32)DZ__TAB.lt[((row) << 8) + (op)])",
-        "#define DZ__T_MRM(i)         ((dz_u32)DZ__TAB.mrm[i])",
-        "/* bytes of immediate class c in size state s; on 64-bit hosts one load",
-        " * that does not wait for c */",
-        "#ifndef DZ__X32",
-        "#define DZ__T_IMMK(s, c) \\",
-        "\t((dz_u32)(((dz_u64)DZ__TAB.imm_k[2 * (s)] | (dz_u64)DZ__TAB.imm_k[2 * (s) + 1] << 32) \\",
-        "\t          >> ((c) << 2)) & 15)",
-        "#else",
-        "#define DZ__T_IMMK(s, c)     ((DZ__TAB.imm_k[2 * (s) + ((c) >> 3)] >> (((c) & 7) << 2)) & 15)",
-        "#endif",
-        "#define DZ__T_PFX_SET(c)     ((dz_u32)DZ__TAB.pfx_set[c])",
-        "#define DZ__T_PFX_CLR(c)     ((dz_u32)DZ__TAB.pfx_clr[c])",
-        "/* per space << 4 | map: shape code, root row */",
-        "#define DZ__T_SM_SHAPE(i)    ((dz_u32)DZ__TAB.sm[i] & 0xff)",
-        "#define DZ__T_SM_ROOT(i)     ((dz_u32)DZ__TAB.sm[i] >> 8)",
-        "/* root entry of opcode op in root row r: first row | shape << DZ__ROOT_SHAPE */",
-        "#define DZ__T_ROOT(r, op) \\",
-        "\t(DZ__TAB.root[DZ__TAB.rix[((r) << 5) + ((op) >> 3)] + ((op) & 7)])",
-        "/* shape s: recipe | sel offset << DZ__RCP_BITS */",
-        "#define DZ__T_SHP(s)         " + shp,
-        "#define DZ__T_RCP_MASK(r)    (DZ__TAB.rcp[2 * (r)])",
-        "#define DZ__T_RCP_MUL(r)     (DZ__TAB.rcp[2 * (r) + 1])",
-        "#define DZ__T_RCP_SH(r)      ((dz_u32)DZ__TAB.rsh[r])",
-        "#define DZ__T_SEL(i)         ((dz_u32)DZ__TAB.sel[i])",
-        "/* row f: mnemonic base id, class word, validity record (register",
-        " * form: m = 1); one 64-bit load serves all three */",
-        "#define DZ__T_ROW_MN(f)      ((dz_u32)DZ__TAB.row[f] & 0x%x)" % mn,
-        "#define DZ__T_ROW_CW(f)      ((dz_u32)(DZ__TAB.row[f] >> 0x20))",
-        "#define DZ__T_ROW_REC(f, m) \\",
-        "\t(((dz_u32)DZ__TAB.row[f] >> (DZ__ROW_REC0 + (DZ__ROW_REC1 - DZ__ROW_REC0) * (m))) & 0x7f)",
-        "#define DZ__T_RV_MASK(i)     (DZ__TAB.rv[2 * (i)])",
-        "#define DZ__T_RV_VAL(i)      (DZ__TAB.rv[2 * (i) + 1])",
-        "/* log2 operand-size bytes of policy p in state s */",
-        "#define DZ__T_OSZ(p, s)      (((dz_u32)DZ__TAB.osz[p] >> ((s) << 1)) & 3)",
-        "/* disp8 tuple t: log2 N of field k (L'L 0..2, 3 = broadcast), flags */",
-        "#define DZ__T_D8(t, k)       (((dz_u32)DZ__TAB.d8[t] >> ((k) * 3)) & 7)",
-        "#define DZ__T_D8_BCST(t)     (((dz_u32)DZ__TAB.d8[t] >> %d) & 1)"
-        % (T.defines["DZ__D8_BCST"][0].bit_length() - 1),
-        "#define DZ__T_D8_W(t)        (((dz_u32)DZ__TAB.d8[t] >> %d) & 1)"
-        % (T.defines["DZ__D8_W"][0].bit_length() - 1),
-        ACCESS_END,
     ]
+    lines += group(("DZ__T_LT(row, op)", "((dz_u32)DZ__TAB.lt[((row) << 8) + (op)])"),
+                   ("DZ__T_MRM(i)", "((dz_u32)DZ__TAB.mrm[i])"))
+    lines += [
+        "/*",
+        " * Bytes of immediate class c in size state s.  On 64-bit hosts one load",
+        " * that does not wait for c.",
+        " */",
+        "#ifndef DZ__X32",
+    ]
+    lines += group(("DZ__T_IMMK64(s)",
+                    "((dz_u64)DZ__TAB.imm_k[2 * (s)] | (dz_u64)DZ__TAB.imm_k[2 * (s) + 1] << 32)"),
+                   ("DZ__T_IMMK(s, c)", "((dz_u32)(DZ__T_IMMK64(s) >> ((c) << 2)) & 15)"))
+    lines += [
+        "#else",
+        "#define DZ__T_IMMK(s, c) ((DZ__TAB.imm_k[2 * (s) + ((c) >> 3)] >> (((c) & 7) << 2)) & 15)",
+        "#endif",
+    ]
+    lines += group(("DZ__T_PFX_SET(c)", "((dz_u32)DZ__TAB.pfx_set[c])"),
+                   ("DZ__T_PFX_CLR(c)", "((dz_u32)DZ__TAB.pfx_clr[c])"))
+    lines.append("/* per space << 4 | map: shape code, root row */")
+    lines += group(("DZ__T_SM_SHAPE(i)", "((dz_u32)DZ__TAB.sm[i] & 0xff)"),
+                   ("DZ__T_SM_ROOT(i)", "((dz_u32)DZ__TAB.sm[i] >> 8)"))
+    lines.append("/* root entry of opcode op in root row r: first row | shape << DZ__ROOT_SHAPE */")
+    lines += group(("DZ__T_ROOT(r, op)",
+                    "(DZ__TAB.root[DZ__TAB.rix[((r) << 5) + ((op) >> 3)] + ((op) & 7)])"))
+    lines.append("/* shape s: recipe | sel offset << DZ__RCP_BITS */")
+    lines += group(("DZ__T_SHP(s)", shp),
+                   ("DZ__T_RCP_MASK(r)", "(DZ__TAB.rcp[2 * (r)])"),
+                   ("DZ__T_RCP_MUL(r)", "(DZ__TAB.rcp[2 * (r) + 1])"),
+                   ("DZ__T_RCP_SH(r)", "((dz_u32)DZ__TAB.rsh[r])"),
+                   ("DZ__T_SEL(i)", "((dz_u32)DZ__TAB.sel[i])"))
+    lines += [
+        "/*",
+        " * Row f: mnemonic base id, class word, validity record (register form:",
+        " * m = 1).  One 64-bit load serves all three.",
+        " */",
+    ]
+    lines += group(("DZ__T_ROW_MN(f)", "((dz_u32)DZ__TAB.row[f] & 0x%x)" % mn),
+                   ("DZ__T_ROW_CW(f)", "((dz_u32)(DZ__TAB.row[f] >> 0x20))"))
+    lines += [
+        "#define DZ__T_ROW_REC(f, m) \\",
+        "\t(((dz_u32)DZ__TAB.row[f] >> (DZ__ROW_REC0 + (DZ__ROW_REC1 - DZ__ROW_REC0) * (m))) "
+        "& 0x7f)",
+    ]
+    lines += group(("DZ__T_RV_MASK(i)", "(DZ__TAB.rv[2 * (i)])"),
+                   ("DZ__T_RV_VAL(i)", "(DZ__TAB.rv[2 * (i) + 1])"))
+    lines.append("/* log2 operand-size bytes of policy p in state s */")
+    lines += group(("DZ__T_OSZ(p, s)", "(((dz_u32)DZ__TAB.osz[p] >> ((s) << 1)) & 3)"))
+    lines.append("/* disp8 tuple t: log2 N of field k (L'L 0..2, 3 = broadcast), flags */")
+    lines += group(("DZ__T_D8(t, k)", "(((dz_u32)DZ__TAB.d8[t] >> ((k) * 3)) & 7)"),
+                   ("DZ__T_D8_BCST(t)", "(((dz_u32)DZ__TAB.d8[t] >> 0x%x) & 1)" % bcst),
+                   ("DZ__T_D8_W(t)", "(((dz_u32)DZ__TAB.d8[t] >> 0x%x) & 1)" % d8w))
+    lines.append(ACCESS_END)
     return lines
 
 
-def emit(T, meta):
+def emit(T: Tables, meta: dict[str, Any]) -> str:
     """-> the text of the generated region, markers excluded."""
     out = _comment(T, meta)
-    width = max(len(n) for n in T.defines)
-    for name, (value, note) in T.defines.items():
-        text = "0x%08xu" % value if value > 0xFFFF else "0x%x" % value
-        out.append("#define %-*s %-11s /* %s */" % (width, name, text, note))
+    out += dz_ctext.defines([
+        (name, "0x%08xu" % value if value > 0xFFFF else "0x%x" % value, note)
+        for name, (value, note) in T.defines.items()])
     out += ["", "struct dz__tabs {"]
     order = sorted(T.arrays, key=lambda n: -_BYTES[T.arrays[n][0]])
     for name in order:
         ctype, values = T.arrays[name]
-        out.append("\t%-6s %s[%d];" % (ctype, name, len(values)))
+        out.append("\t%s %s[0x%x];" % (ctype, name, len(values)))
     out += ["};", "",
             "#ifndef DZ_TABLE_ATTR", "#define DZ_TABLE_ATTR", "#endif",
             "#ifdef DZ_TABLE_BASE",
@@ -256,15 +283,16 @@ def emit(T, meta):
             "#if defined(__GNUC__) || defined(__clang__)",
             "#define DZ__TAB_UNUSED __attribute__((unused))",
             "#else", "#define DZ__TAB_UNUSED", "#endif", "",
-            "DZ_TABLE_ATTR static const struct dz__tabs dz__tab "
-            "DZ__TAB_UNUSED = {"]
+            "/* data only: the layout below is the generator's, not the formatter's */",
+            "/* clang-format off */",
+            "DZ_TABLE_ATTR static const struct dz__tabs dz__tab DZ__TAB_UNUSED = {"]
     for i, name in enumerate(order):
         ctype, values = T.arrays[name]
         lines = _array(name, ctype, values)
         if i + 1 < len(order):
             lines[-1] += ","
         out += lines
-    out.append("};")
+    out += ["};", "/* clang-format on */"]
     out += _accessors(T)
     text = "\n".join(out) + "\n"
     defines, arrays = parse(BEGIN + "\n" + text + END + "\n")
@@ -274,7 +302,7 @@ def emit(T, meta):
     return text
 
 
-def region(text):
+def region(text: str) -> tuple[int, int]:
     """The text between the two markers of a header."""
     if text.count(BEGIN) != 1 or text.count(END) != 1:
         raise EmitError("the header must hold each table marker exactly once")
@@ -285,7 +313,7 @@ def region(text):
     return a, b
 
 
-def splice(path, generated):
+def splice(path: str | Path, generated: str) -> bool:
     """Replace the generated region of the header at ``path``."""
     with open(path, encoding="utf-8", newline="") as f:
         text = f.read()
@@ -300,11 +328,12 @@ def splice(path, generated):
 
 _DEFINE = re.compile(r"^#define\s+(DZ__\w+)\s+(0x[0-9a-fA-F]+|\d+)u?\s",
                      re.MULTILINE)
-_MEMBER = re.compile(r"^\t(dz_u8|dz_u16|dz_u32|dz_u64)\s+(\w+)\[(\d+)\];", re.MULTILINE)
+_MEMBER = re.compile(r"^\t(dz_u8|dz_u16|dz_u32|dz_u64)\s+(\w+)\[(0x[0-9a-fA-F]+|\d+)\];",
+                     re.MULTILINE)
 _NUMBER = re.compile(r"0x[0-9a-fA-F]+|\d+")
 
 
-def parse(text):
+def parse(text: str) -> tuple[dict[str, int], dict[str, list[int]]]:
     """-> (defines {name: int}, arrays {name: [int]}) of a header's
     generated region.  Raises EmitError when the region is empty or the
     initialiser does not fit the struct."""
@@ -313,7 +342,7 @@ def parse(text):
     body = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
     defines = collections.OrderedDict(
         (m.group(1), int(m.group(2), 0)) for m in _DEFINE.finditer(body))
-    members = [(m.group(2), m.group(1), int(m.group(3)))
+    members = [(m.group(2), m.group(1), int(m.group(3), 0))
                for m in _MEMBER.finditer(body)]
     start = body.find("dz__tab ")
     if not members or start < 0:
@@ -335,7 +364,7 @@ def parse(text):
     return defines, arrays
 
 
-def sizes(T):
+def sizes(T: Tables) -> tuple[list[tuple[str, int]], int, int]:
     """[(table, bytes)] in struct order, then the totals."""
     order = sorted(T.arrays, key=lambda n: -_BYTES[T.arrays[n][0]])
     out = [(n, T.sizes[n]) for n in order]
@@ -343,7 +372,7 @@ def sizes(T):
     return out, length, sum(T.sizes.values())
 
 
-def dump(T, path, meta):
+def dump(T: Tables, path: str | Path, meta: dict[str, Any]) -> None:
     """Write the arrays and the generator's metadata as JSON."""
     cl = T.classes
     blob = collections.OrderedDict(

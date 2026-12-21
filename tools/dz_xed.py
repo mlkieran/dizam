@@ -25,12 +25,22 @@ below, otherwise the record carries a ``normalise_errors`` entry and
 
 Public entry points: ``load(xed_root, cache_dir=None)`` and ``Database``.
 """
+from __future__ import annotations
+
 import ast
 import collections
 import hashlib
 import json
 import os
 import re
+import sys
+from collections.abc import Collection, Iterator
+from pathlib import Path
+from typing import Any
+
+Record = dict[str, Any]
+Files = dict[str, list[str]]
+Macros = list[tuple[re.Pattern[str], str]]
 
 CACHE_NAME = "xed_patterns.json"
 CACHE_SCHEMA = 3
@@ -118,20 +128,18 @@ class XedError(Exception):
     """The XED checkout could not be read the way this module expects."""
 
 
-# --------------------------------------------------------------------------
 # file selection
-# --------------------------------------------------------------------------
 
-def _read_lines(path):
+def _read_lines(path: str) -> list[str]:
     with open(path, encoding="utf-8", errors="replace") as f:
         return f.read().split("\n")
 
 
-def _strip_comment(line):
+def _strip_comment(line: str) -> str:
     return re.sub(r"#.*$", "", line).strip()
 
 
-def _clean_lines(path):
+def _clean_lines(path: str) -> Iterator[str]:
     """The non-empty lines of a file with comments removed."""
     for line in _read_lines(path):
         line = _strip_comment(line)
@@ -139,9 +147,9 @@ def _clean_lines(path):
             yield line
 
 
-def chips_to_layers(xed_root):
+def chips_to_layers(xed_root: str) -> dict[str, list[str]]:
     """The CHIPS_TO_LAYER literal, read with ast (the file is not imported)."""
-    path = os.path.join(xed_root, "pysrc", "xed_chips_to_layers.py")
+    path = str(Path(xed_root, "pysrc", "xed_chips_to_layers.py"))
     with open(path, encoding="utf-8") as f:
         tree = ast.parse(f.read())
     for node in tree.body:
@@ -151,7 +159,7 @@ def chips_to_layers(xed_root):
     raise XedError("CHIPS_TO_LAYER not found in " + path)
 
 
-def config_files(xed_root):
+def config_files(xed_root: str) -> list[str]:
     """The files.cfg layers of a default build, in XED's order."""
     datafiles = os.path.join(xed_root, "datafiles")
     out = [os.path.normpath(os.path.join(datafiles, "files.cfg")),
@@ -172,12 +180,12 @@ def config_files(xed_root):
 class _FileLists:
     """XED's generator_inputs_t.add_file(): typed file lists with priorities."""
 
-    def __init__(self):
-        self.files = collections.defaultdict(list)
-        self.priority = collections.defaultdict(lambda: 1)
-        self.removed = collections.defaultdict(list)
+    def __init__(self) -> None:
+        self.files: collections.defaultdict[str, list[str]] = collections.defaultdict(list)
+        self.priority: collections.defaultdict[str, int] = collections.defaultdict(lambda: 1)
+        self.removed: collections.defaultdict[str, list[str]] = collections.defaultdict(list)
 
-    def add(self, kind, path, priority):
+    def add(self, kind: str, path: str, priority: int) -> None:
         if self.priority[kind] > priority:
             return
         if self.priority[kind] < priority:
@@ -187,7 +195,7 @@ class _FileLists:
             raise XedError("duplicate cfg line %s:%s" % (kind, path))
         self.files[kind].append(path)
 
-    def result(self):
+    def result(self) -> Files:
         return {kind: [p for p in paths if p not in self.removed[kind]]
                 for kind, paths in self.files.items()}
 
@@ -197,7 +205,7 @@ _IGNORED_CFG_COMMANDS = frozenset((
     "no-enc2-instructions"))
 
 
-def resolve_files(xed_root):
+def resolve_files(xed_root: str) -> Files:
     """Map each XED file type ("dec-instructions", "state" ...) to its files."""
     lists = _FileLists()
     for cfg in config_files(xed_root):
@@ -210,8 +218,9 @@ def resolve_files(xed_root):
     return lists.result()
 
 
-def _apply_cfg_line(lists, here, words, cfg, line):
-    def full(name):
+def _apply_cfg_line(lists: _FileLists, here: str, words: list[str], cfg: str,
+                    line: str) -> None:
+    def full(name: str) -> str:
         return os.path.normpath(os.path.join(here, name))
 
     cmd = words[0]
@@ -230,26 +239,24 @@ def _apply_cfg_line(lists, here, words, cfg, line):
         raise XedError("bad cfg line %s: %s" % (cfg, line))
 
 
-# --------------------------------------------------------------------------
 # instruction blocks
-# --------------------------------------------------------------------------
 
 _SLASH = re.compile(r"([a-z])/([0-9]+)")
 
 
-def _expand_slashes(text):
+def _expand_slashes(text: str) -> str:
     """XED shorthand: ``r/3`` means ``rrr``."""
     return _SLASH.sub(lambda m: m.group(1) * int(m.group(2)), text)
 
 
-def _join_continuations(lines):
+def _join_continuations(lines: list[str]) -> list[str]:
     """Join backslash-continued lines the way XED does.
 
     XED joins the stripped, de-commented first part with the raw next line
     and then strips comments from the result again.
     """
     out = []
-    pending = None
+    pending: str | None = None
     for raw in lines:
         if pending is None:
             line = _strip_comment(raw)
@@ -267,7 +274,7 @@ def _join_continuations(lines):
     return out
 
 
-def load_state_macros(paths):
+def load_state_macros(paths: list[str]) -> Macros:
     """[(compiled word pattern, replacement)] from the "state" files."""
     out = []
     for path in paths:
@@ -283,28 +290,28 @@ def load_state_macros(paths):
 class _BlockReader:
     """Collects the PATTERN lines of the instruction files."""
 
-    def __init__(self, macros, xed_root):
+    def __init__(self, macros: Macros, xed_root: str) -> None:
         self.macros = macros
         self.root = xed_root
-        self.records = []
-        self.udelete = set()
-        self.problems = []
+        self.records: list[Record] = []
+        self.udelete: set[str] = set()
+        self.problems: list[str] = []
         self.nonterminal = "Unknown"   # carries over files, as in XED
-        self._block = None
+        self._block: collections.defaultdict[str, list[str]] | None = None
         self._block_no = 0
-        self._file = None
+        self._file: str | None = None
 
-    def read_file(self, path):
+    def read_file(self, path: str) -> None:
         self._file = os.path.relpath(path, self.root).replace("\\", "/")
         self._block = None
         self._block_no = 0
         for line in _join_continuations(_read_lines(path)):
             self._line(_expand_slashes(line))
 
-    def _problem(self, text):
+    def _problem(self, text: str) -> None:
         self.problems.append("%s: %s" % (self._file, text))
 
-    def _line(self, raw):
+    def _line(self, raw: str) -> None:
         if raw.startswith("UDELETE"):
             self.udelete.add(re.match(r"UDELETE\s*:\s*(\S+)", raw).group(1))
             return
@@ -328,13 +335,13 @@ class _BlockReader:
         else:
             self._field(line, raw)
 
-    def _open(self):
+    def _open(self) -> None:
         if self._block is not None:
             self._problem("nested {")
         self._block = collections.defaultdict(list)
         self._block_no += 1
 
-    def _field(self, line, raw):
+    def _field(self, line: str, raw: str) -> None:
         key, value = (x.strip() for x in line.split(":", 1))
         block = self._block
         if key == "PATTERN":
@@ -345,7 +352,7 @@ class _BlockReader:
         else:
             block[key].append(value)
 
-    def _close(self):
+    def _close(self) -> None:
         block, self._block = self._block, None
         if block is None:
             self._problem("stray }")
@@ -355,7 +362,7 @@ class _BlockReader:
             self._problem("PATTERN/OPERANDS count mismatch in %s"
                           % block.get("ICLASS"))
         for i, pattern in enumerate(patterns):
-            rec = {"file": self._file, "nt": self.nonterminal,
+            rec: Record = {"file": self._file, "nt": self.nonterminal,
                    "block": self._block_no, "sub": i, "pattern": pattern,
                    "pattern_src": block["_src"][i],
                    "operands_src": operands[i] if i < len(operands) else "",
@@ -372,14 +379,15 @@ class _BlockReader:
             self.records.append(rec)
 
 
-def _drop_udeleted(records, udelete):
+def _drop_udeleted(records: list[Record], udelete: set[str]) -> list[Record]:
     return [r for r in records if r.get("uname") not in udelete]
 
 
-def _drop_old_versions(records):
+def _drop_old_versions(records: list[Record]) -> list[Record]:
     """XED's remove_overridden_versions(): per (nonterminal, class) keep only
     the records with the highest VERSION (no VERSION line means 0)."""
-    best = collections.OrderedDict()
+    best: collections.OrderedDict[tuple[str, str], tuple[int, list[Record]]] = \
+        collections.OrderedDict()
     for r in records:
         key = (r["nt"], r["iclass"])
         version = int(r.get("version", 0))
@@ -390,7 +398,7 @@ def _drop_old_versions(records):
     return [r for _, group in best.values() for r in group]
 
 
-def read_blocks(xed_root, files):
+def read_blocks(xed_root: str, files: Files) -> tuple[list[Record], dict[str, Any]]:
     """-> (raw records after UDELETE and VERSION, statistics dict)."""
     reader = _BlockReader(load_state_macros(files["state"]), xed_root)
     for path in files["dec-instructions"]:
@@ -410,11 +418,9 @@ def read_blocks(xed_root, files):
     return final, stats
 
 
-# --------------------------------------------------------------------------
 # support tables (widths, element types, operand visibility)
-# --------------------------------------------------------------------------
 
-def load_widths(paths):
+def load_widths(paths: list[str]) -> dict[str, dict[str, Any]]:
     """width code -> {"xtype": default element type, "bits": [16, 32, 64]}."""
     out = {}
     for path in paths:
@@ -426,11 +432,11 @@ def load_widths(paths):
     return out
 
 
-def load_xtypes(paths):
+def load_xtypes(paths: list[str]) -> set[str]:
     return {line.split()[0] for path in paths for line in _clean_lines(path)}
 
 
-def load_field_visibility(paths):
+def load_field_visibility(paths: list[str]) -> dict[str, str]:
     """operand field name -> default visibility, from the "fields" files."""
     out = {}
     for path in paths:
@@ -441,7 +447,7 @@ def load_field_visibility(paths):
     return out
 
 
-def load_extra_widths(paths):
+def load_extra_widths(paths: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     """(NT name -> width code, register name -> width code)."""
     by_nt, by_reg = {}, {}
     for path in paths:
@@ -457,18 +463,16 @@ def load_extra_widths(paths):
 class Context:
     """The support tables one XED checkout provides."""
 
-    def __init__(self, files):
+    def __init__(self, files: Files) -> None:
         self.widths = load_widths(files["widths"])
         self.xtypes = load_xtypes(files["element-types"])
         self.field_vis = load_field_visibility(files["fields"])
         self.nt_width, self.reg_width = load_extra_widths(files["extra-widths"])
 
 
-# --------------------------------------------------------------------------
 # operands
-# --------------------------------------------------------------------------
 
-def reg_source(nt):
+def reg_source(nt: str) -> str:
     """Which encoding field a register-lookup nonterminal reads."""
     for rx, src in REG_SOURCE:
         if re.search(rx, nt):
@@ -484,7 +488,7 @@ _OPERAND_KIND = {"MEM0": "mem", "MEM1": "mem", "AGEN": "agen", "IMM0": "imm",
 _VALUE_KINDS = frozenset(("mem", "agen", "imm", "relbr", "absbr", "farptr"))
 
 
-def _operand_suffixes(op, chunks, text, ctx):
+def _operand_suffixes(op: Record, chunks: list[str], text: str, ctx: Context) -> None:
     """Parse the ``:vis:width:xtype:TXT=...`` chunks after the access."""
     for i, c in enumerate(chunks, 2):
         if c in VISIBILITY.values() and i in (2, 3):
@@ -501,7 +505,7 @@ def _operand_suffixes(op, chunks, text, ctx):
         raise ValueError("unknown width code %r in %r" % (op["width"], text))
 
 
-def _register_operand(op, rhs, text, ctx):
+def _register_operand(op: Record, rhs: str | None, text: str, ctx: Context) -> None:
     if rhs is None:
         raise ValueError("REG without value " + text)
     if rhs.endswith("()"):
@@ -519,7 +523,7 @@ def _register_operand(op, rhs, text, ctx):
         op["width_implied"] = implied
 
 
-def _memcomp_operand(op, rhs):
+def _memcomp_operand(op: Record, rhs: str | None) -> None:
     op["kind"] = "memcomp"
     if rhs is None:
         return
@@ -531,10 +535,10 @@ def _memcomp_operand(op, rhs):
         op["value"] = rhs
 
 
-def parse_operand(text, ctx):
+def parse_operand(text: str, ctx: Context) -> Record:
     """One XED operand string -> a dict (see FIELD_DOC)."""
     chunks = text.split(":")
-    op = {"raw": text, "name": None, "kind": None,
+    op: Record = {"raw": text, "name": None, "kind": None,
           "rw": chunks[1] if len(chunks) > 1 else "r",
           "vis": None, "width": None, "xtype": None, "mods": []}
     _operand_suffixes(op, chunks[2:], text, ctx)
@@ -558,11 +562,9 @@ def parse_operand(text, ctx):
     return op
 
 
-# --------------------------------------------------------------------------
 # pattern normalisation
-# --------------------------------------------------------------------------
 
-def _number(text):
+def _number(text: str) -> int:
     text = text.replace("_", "")
     if text.startswith("0b"):
         return int(text[2:], 2)
@@ -574,19 +576,19 @@ def _number(text):
 class _Tokens:
     """The tokens of one pattern, with a record of which were consumed."""
 
-    def __init__(self, pattern):
-        self.hexes = []          # literal opcode bytes
-        self.partial = None      # 0bxxxx_x opcode with a register in bits 2:0
-        self.nts = []            # NAME()
-        self.eq = {}             # FIELD=value
-        self.ne = {}             # FIELD!=value
-        self.cap = {}            # FIELD[bits]
-        self.errors = []
-        self._used = set()
+    def __init__(self, pattern: str) -> None:
+        self.hexes: list[int] = []          # literal opcode bytes
+        self.partial: int | None = None     # 0bxxxx_x opcode with a register in bits 2:0
+        self.nts: list[str] = []            # NAME()
+        self.eq: dict[str, int] = {}        # FIELD=value
+        self.ne: dict[str, list[int]] = {}  # FIELD!=value
+        self.cap: dict[str, str] = {}       # FIELD[bits]
+        self.errors: list[str] = []
+        self._used: set[tuple[str, str]] = set()
         for tok in pattern.split():
             self._classify(tok)
 
-    def _classify(self, tok):
+    def _classify(self, tok: str) -> None:
         m = re.match(r"^0x([0-9A-Fa-f]{2})$", tok)
         if m:
             self.hexes.append(int(m.group(1), 16))
@@ -613,9 +615,9 @@ class _Tokens:
             return
         self.errors.append("token " + tok)
 
-    def _constraint(self, tok, field, op, value):
+    def _constraint(self, tok: str, field: str, op: str, text: str) -> None:
         try:
-            value = _number(value)
+            value = _number(text)
         except ValueError:
             self.errors.append("non-numeric " + tok)
             return
@@ -624,29 +626,29 @@ class _Tokens:
         elif self.eq.setdefault(field, value) != value:
             self.errors.append("conflicting %s=" % field)
 
-    def take_eq(self, field):
+    def take_eq(self, field: str) -> int | None:
         self._used.add(("eq", field))
         return self.eq.get(field)
 
-    def take_ne(self, field):
+    def take_ne(self, field: str) -> list[int] | None:
         self._used.add(("ne", field))
         return self.ne.get(field)
 
-    def take_cap(self, field):
+    def take_cap(self, field: str) -> str | None:
         self._used.add(("cap", field))
         return self.cap.get(field)
 
-    def take_nts(self, names):
+    def take_nts(self, names: Collection[str]) -> list[str]:
         """The pattern's nonterminals among ``names``, in pattern order."""
         self._used.update(("nt", n) for n in names)
         return [n for n in self.nts if n in names]
 
-    def take_nts_prefixed(self, prefix):
+    def take_nts_prefixed(self, prefix: str) -> list[str]:
         found = [n for n in self.nts if n.startswith(prefix)]
         self._used.update(("nt", n) for n in found)
         return found
 
-    def leftovers(self):
+    def leftovers(self) -> list[str]:
         out = ["unhandled %s=%s" % (f, v) for f, v in self.eq.items()
                if ("eq", f) not in self._used]
         out += ["unhandled %s!=%s" % (f, v) for f, v in self.ne.items()
@@ -658,7 +660,7 @@ class _Tokens:
         return out
 
 
-def _legacy_opcode(t):
+def _legacy_opcode(t: _Tokens) -> tuple[int, int | None, list[int]]:
     """-> (map, opcode, surplus bytes) for a pattern without VEXVALID."""
     h = list(t.hexes)
     if t.partial is not None:
@@ -676,7 +678,7 @@ def _legacy_opcode(t):
     raise AssertionError("unreachable")
 
 
-def _norm_opcode(t, n):
+def _norm_opcode(t: _Tokens, n: Record) -> None:
     vexvalid = t.take_eq("VEXVALID")
     space = {None: "legacy", 1: "vex", 2: "evex", 3: "xop"}.get(vexvalid)
     if space is None:
@@ -702,7 +704,7 @@ def _norm_opcode(t, n):
              opcode=opcode)
 
 
-def _norm_srm(t, n):
+def _norm_srm(t: _Tokens, n: Record) -> None:
     n["srm"] = t.partial is not None
     fixed = None
     cap = t.take_cap("SRM")
@@ -725,7 +727,7 @@ def _norm_srm(t, n):
     n["srm_not"] = t.take_ne("SRM")
 
 
-def _norm_mod(t, has_cap):
+def _norm_mod(t: _Tokens, has_cap: bool) -> tuple[str | None, int | None]:
     """-> (mod, mod_exact)."""
     cap = t.take_cap("MOD")
     mod = {None: None, "mm": "any", "0b11": "reg"}.get(cap, "?")
@@ -753,7 +755,7 @@ def _norm_mod(t, has_cap):
     return (mod if has_cap else None), exact
 
 
-def _norm_reg(t):
+def _norm_reg(t: _Tokens) -> tuple[int | None, list[int] | None]:
     """-> (reg, reg_range)."""
     cap = t.take_cap("REG")
     reg = rng = None
@@ -769,7 +771,7 @@ def _norm_reg(t):
     return (eq if eq is not None else reg), rng
 
 
-def _norm_rm(t):
+def _norm_rm(t: _Tokens) -> int | None:
     cap = t.take_cap("RM")
     rm = None
     if cap is None or cap == "nnn":
@@ -786,7 +788,7 @@ def _norm_rm(t):
     return rm
 
 
-def _norm_modrm(t, n):
+def _norm_modrm(t: _Tokens, n: Record) -> None:
     caps = [k in t.cap for k in ("MOD", "REG", "RM")]
     has_modrm = any(caps)
     n["modrm"] = has_modrm
@@ -807,7 +809,7 @@ def _norm_modrm(t, n):
         t.errors.append("SRM with modrm")
 
 
-def _norm_prefixes(t, n):
+def _norm_prefixes(t: _Tokens, n: Record) -> None:
     osz, rep, rep_not = t.take_eq("OSZ"), t.take_eq("REP"), t.take_ne("REP")
     vex_prefix = t.take_eq("VEX_PREFIX")
     # XED numbers VEX_PREFIX 0 none, 1 66, 2 F2, 3 F3; the encoded pp field
@@ -833,7 +835,7 @@ def _norm_prefixes(t, n):
         t.errors.append("LOCK value")
 
 
-def _norm_sizes(t, n):
+def _norm_sizes(t: _Tokens, n: Record) -> None:
     n["w"] = t.take_eq("REXW")
     if n["w"] not in (None, 0, 1):
         t.errors.append("REXW value")
@@ -851,7 +853,8 @@ def _norm_sizes(t, n):
     n["osz_nts"] = t.take_nts(OSZ_NTS)
 
 
-def _norm_choice(t, field, names, ne_list, ne_name):
+def _norm_choice(t: _Tokens, field: str, names: dict[int, str], ne_list: list[int],
+                 ne_name: str) -> str:
     """A field written as FIELD=v, as FIELD!=v (one known form), or absent."""
     eq, ne = t.take_eq(field), t.take_ne(field)
     if eq is not None and ne is None and eq in names:
@@ -864,7 +867,7 @@ def _norm_choice(t, field, names, ne_list, ne_name):
     return "?"
 
 
-def _norm_evex(t, n):
+def _norm_evex(t: _Tokens, n: Record) -> None:
     n.update(evex_b=t.take_eq("BCRC"), evex_aaa=t.take_eq("MASK"),
              evex_z=t.take_eq("ZEROING"), evex_u=t.take_eq("UBIT"),
              nd=t.take_eq("ND"), nf=t.take_eq("NF"), scc=t.take_eq("SCC"))
@@ -896,7 +899,7 @@ def _norm_evex(t, n):
     n["disp8_tuple"] = nelem[0][6:] if nelem else None
 
 
-def _norm_vvvv(t, n):
+def _norm_vvvv(t: _Tokens, n: Record) -> None:
     d210, d3, d4 = (t.take_eq(f) for f in ("VEXDEST210", "VEXDEST3", "VEXDEST4"))
     if (d210 is None) != (d3 is None):
         t.errors.append("VEXDEST210/3 not paired")
@@ -906,8 +909,8 @@ def _norm_vvvv(t, n):
     n["evex_vprime_1"] = d4 == 0
 
 
-def _norm_rex(t, n):
-    bits = collections.OrderedDict()
+def _norm_rex(t: _Tokens, n: Record) -> None:
+    bits: collections.OrderedDict[str, int] = collections.OrderedDict()
     for f in REX_FIELDS:
         v = t.take_eq(f)
         if v is not None:
@@ -930,7 +933,7 @@ def _norm_rex(t, n):
         n["rex2"] = "n/a"
 
 
-def _norm_immediate(t, n):
+def _norm_immediate(t: _Tokens, n: Record) -> None:
     nts = t.take_nts(IMM_NTS)
     kind = IMM_KIND.get(tuple(sorted(nts)))
     if kind is None:
@@ -940,17 +943,17 @@ def _norm_immediate(t, n):
              implicit_one=bool(t.take_nts(("ONE",))))
 
 
-def _norm_misc(t, n):
+def _norm_misc(t: _Tokens, n: Record) -> None:
     n["misc_nts"] = t.take_nts(MISC_NTS)
     n["enc_delete"] = t.take_eq("ENC_DELETE") == 1
     n["feature"] = collections.OrderedDict(
         (f, t.eq[f]) for f in FEATURE_FIELDS if t.take_eq(f) is not None)
 
 
-def normalise(pattern):
+def normalise(pattern: str) -> tuple[Record, list[str]]:
     """Pattern text (state macros expanded) -> (field dict, error list)."""
     t = _Tokens(pattern)
-    n = collections.OrderedDict()
+    n: Record = collections.OrderedDict()
     _norm_opcode(t, n)
     _norm_srm(t, n)
     _norm_modrm(t, n)
@@ -964,8 +967,9 @@ def normalise(pattern):
     return n, t.errors + t.leftovers()
 
 
-def _parse_operands(text, ctx):
-    ops, errors = [], []
+def _parse_operands(text: str, ctx: Context) -> tuple[list[Record], list[str]]:
+    ops: list[Record] = []
+    errors: list[str] = []
     for chunk in text.split():
         try:
             ops.append(parse_operand(chunk, ctx))
@@ -976,11 +980,11 @@ def _parse_operands(text, ctx):
     return ops, errors
 
 
-def make_record(index, raw, ctx):
+def make_record(index: int, raw: Record, ctx: Context) -> Record:
     """One raw block record -> the flat pattern record."""
     fields, errors = normalise(raw["pattern"])
     ops, op_errors = _parse_operands(raw["operands_src"], ctx)
-    rec = collections.OrderedDict(id=index, iclass=raw["iclass"],
+    rec: Record = collections.OrderedDict(id=index, iclass=raw["iclass"],
                                   iform=raw["iform"])
     rec.update(fields)
     rec["operands"] = ops
@@ -997,23 +1001,22 @@ def make_record(index, raw, ctx):
     return rec
 
 
-# --------------------------------------------------------------------------
 # database and cache
-# --------------------------------------------------------------------------
 
 class Database:
     """The parsed patterns of one XED checkout."""
 
-    def __init__(self, meta, widths, patterns):
+    def __init__(self, meta: dict[str, Any], widths: dict[str, dict[str, Any]],
+                 patterns: list[Record]) -> None:
         self.meta = meta
         self.widths = widths
         self.patterns = patterns
 
     @property
-    def classes(self):
+    def classes(self) -> list[str]:
         return sorted({p["iclass"] for p in self.patterns})
 
-    def errors(self):
+    def errors(self) -> list[str]:
         """Every reason the parse is not clean (empty when it is)."""
         out = list(self.meta["stage1"]["problems"])
         for p in self.patterns:
@@ -1021,18 +1024,18 @@ class Database:
                 out.append("pattern %d %s: %s" % (p["id"], p["iclass"], e))
         return out
 
-    def to_json(self):
+    def to_json(self) -> dict[str, Any]:
         return {"meta": self.meta, "widths": self.widths,
                 "patterns": self.patterns}
 
 
-def parse(xed_root):
+def parse(xed_root: str) -> tuple[Database, Files]:
     """Parse a XED checkout (no cache)."""
     files = resolve_files(xed_root)
     raw, stats = read_blocks(xed_root, files)
     ctx = Context(files)
     patterns = [make_record(i, r, ctx) for i, r in enumerate(raw)]
-    with open(os.path.join(xed_root, "VERSION"), encoding="utf-8") as f:
+    with open(Path(xed_root, "VERSION"), encoding="utf-8") as f:
         tag = f.read().strip()
     meta = collections.OrderedDict(
         source="Intel XED datafiles (github.com/intelxed/xed), Apache-2.0",
@@ -1041,7 +1044,7 @@ def parse(xed_root):
     return Database(meta, ctx.widths, patterns), files
 
 
-def _fingerprint(xed_root, files):
+def _fingerprint(xed_root: str, files: Files) -> str:
     """A key that changes when this module or any input file changes."""
     h = hashlib.sha256()
     h.update(b"schema %d\n" % CACHE_SCHEMA)
@@ -1057,7 +1060,7 @@ def _fingerprint(xed_root, files):
     return h.hexdigest()
 
 
-def load(xed_root, cache_dir=None):
+def load(xed_root: str, cache_dir: str | None = None) -> tuple[Database, bool]:
     """Parse ``xed_root``, using ``cache_dir/xed_patterns.json`` when valid.
 
     Returns (Database, from_cache).  The cache key covers this module's
@@ -1065,15 +1068,15 @@ def load(xed_root, cache_dir=None):
     """
     files = resolve_files(xed_root)
     key = _fingerprint(xed_root, files)
-    cache = os.path.join(cache_dir, CACHE_NAME) if cache_dir else None
-    if cache and os.path.exists(cache):
+    cache = Path(cache_dir, CACHE_NAME) if cache_dir else None
+    if cache and cache.exists():
         with open(cache, encoding="utf-8") as f:
             data = json.load(f, object_pairs_hook=collections.OrderedDict)
         if data.get("fingerprint") == key:
             return Database(data["meta"], data["widths"], data["patterns"]), True
     db, _ = parse(xed_root)
     if cache:
-        os.makedirs(cache_dir, exist_ok=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
         blob = db.to_json()
         blob["fingerprint"] = key
         with open(cache, "w", encoding="utf-8", newline="\n") as f:
@@ -1081,11 +1084,15 @@ def load(xed_root, cache_dir=None):
     return db, False
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3):
         print("usage: python -I dz_xed.py <xed checkout> [cache dir]")
         return 2
-    db, cached = load(argv[1], argv[2] if len(argv) > 2 else None)
+    try:
+        db, cached = load(argv[1], argv[2] if len(argv) > 2 else None)
+    except (XedError, OSError) as e:
+        print("dz_xed: %s" % e, file=sys.stderr)
+        return 1
     errors = db.errors()
     print("xed %s: %d patterns, %d classes, %d errors%s"
           % (db.meta["xed_tag"], len(db.patterns), len(db.classes),
@@ -1096,5 +1103,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    import sys
     sys.exit(main(sys.argv))

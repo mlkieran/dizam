@@ -20,14 +20,22 @@ EVEX payload.
 Needs NASM 3.01 or newer on PATH (APX syntax).  Exit status 0 only when
 every test passes and at least 200 tests ran.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+from typing import Any
 
 MIN_TESTS = 200
+
+
+class NasmError(Exception):
+    """NASM failed without naming a source line."""
 
 # NASM spelling -> the spelling XED's class name gives (README section 8).
 ALIAS = {"e": "z", "ne": "nz", "a": "nbe", "ae": "nb", "c": "b", "nc": "nb",
@@ -39,7 +47,7 @@ PREFIX_WORDS = ("lock", "rep", "repe", "repz", "repne", "repnz", "o16", "o32",
 
 # (bits, NASM source) or (bits, NASM source, expected printed mnemonic)
 TESTS = [
-    # --- one-byte map: ALU, immediates, opcode+register ------------------
+    # one-byte map: ALU, immediates, opcode+register
     (64, "add byte [rax], cl"), (64, "add ecx, edx"), (64, "add cl, [rax]"),
     (64, "add ecx, [rax]"), (64, "add al, 5"), (64, "add eax, 0x12345678"),
     (64, "or r8, r9"), (64, "adc bx, cx"), (64, "sbb rax, 0x1234567"),
@@ -60,7 +68,7 @@ TESTS = [
     (64, "cbw"), (64, "cwde"), (64, "cdqe"), (64, "cwd"), (64, "cdq"),
     (64, "cqo"), (64, "pushfq"), (64, "popfq"), (64, "sahf"), (64, "xlatb", "xlat"),
     (64, "in al, 0x10"), (64, "out dx, eax"), (64, "fwait"),
-    # --- group opcodes ----------------------------------------------------
+    # group opcodes
     (64, "add byte [rax], 5"), (64, "add dword [rax], 0x12345678"),
     (64, "add dword [rax], 5"), (64, "or ecx, 0x100"), (64, "cmp byte [rax], 1"),
     (64, "rol ecx, 3"), (64, "ror byte [rax], 1"), (64, "rcl ecx, cl"),
@@ -81,20 +89,20 @@ TESTS = [
     (64, "clflush [rax]"), (64, "clflushopt [rax]"), (64, "xsave [rax]"),
     (64, "prefetchnta [rax]"), (64, "prefetcht0 [rax]"),
     (64, "nop dword [rax]"), (64, "rdfsbase rax"),
-    # --- condition codes --------------------------------------------------
+    # condition codes
     (64, "jo short $"), (64, "jnle short $"), (64, "je short $"),
     (64, "jb short $"), (64, "jo near $+0x1000"), (64, "jg near $+0x1000"),
     (64, "jne near $+0x1000"), (64, "seto al"), (64, "setne byte [rax]"),
     (64, "setge cl"), (64, "cmovo eax, ecx"), (64, "cmova rax, [rbx]"),
     (64, "cmovle cx, dx"), (64, "cmovs eax, ecx"),
-    # --- 66 / REX.W operand-size variants ----------------------------------
+    # 66 / REX.W operand-size variants
     (64, "add cx, dx"), (64, "add rcx, rdx"), (64, "mov ax, 0x1234"),
     (64, "push ax"), (64, "movzx eax, cl"), (64, "movzx ax, byte [rax]"),
     (64, "movsx rax, word [rbx]"), (64, "popcnt ax, cx"),
     (64, "popcnt rax, rcx"), (64, "bswap eax"), (64, "bswap r10"),
     (64, "shld ax, cx, 3"), (64, "movbe eax, [rax]"), (64, "crc32 eax, cl"),
     (64, "crc32 rax, rcx"), (64, "xadd [rax], ecx"),
-    # --- LOCK and REP ------------------------------------------------------
+    # LOCK and REP
     (64, "lock add dword [rax], 5"), (64, "lock xchg [rax], ecx"),
     (64, "lock cmpxchg [rax], ecx"), (64, "lock inc byte [rax]"),
     (64, "lock bts dword [rax], 3"), (64, "lock xadd [rax], cl"),
@@ -102,7 +110,7 @@ TESTS = [
     (64, "rep movsq"), (64, "rep stosd"), (64, "repe cmpsb"),
     (64, "repne scasb"), (64, "repne scasw"), (64, "lodsq"),
     (64, "rep insb"), (64, "rep outsw"), (64, "cmpsq"),
-    # --- two-byte and three-byte maps, SSE ---------------------------------
+    # two-byte and three-byte maps, SSE
     (64, "syscall"), (64, "cpuid"), (64, "rdtsc"), (64, "ud2"),
     (64, "wbinvd"), (64, "wbnoinvd"), (64, "lzcnt eax, ecx"),
     (64, "tzcnt eax, ecx"), (64, "bsr eax, ecx"), (64, "bsf rax, [rbx]"),
@@ -126,7 +134,7 @@ TESTS = [
     (64, "adcx eax, ecx"), (64, "adox rax, rcx"), (64, "movdir64b rax, [rbx]"),
     (64, "extrq xmm1, 4, 8"), (64, "insertq xmm1, xmm2, 4, 8"),
     (64, "movntsd [rax], xmm1"),
-    # --- 3DNow! and x87 ----------------------------------------------------
+    # 3DNow! and x87
     (64, "pfadd mm1, mm2"), (64, "pfrcp mm1, [rax]"), (64, "pavgusb mm1, mm2"),
     (64, "pi2fd mm1, mm2"), (64, "femms"), (64, "prefetchw [rax]"),
     (64, "fadd st0, st1"), (64, "fadd dword [rax]"), (64, "fadd qword [rax]"),
@@ -137,7 +145,7 @@ TESTS = [
     (64, "fninit"), (64, "fldenv [rax]"), (64, "fnstenv [rax]"),
     (64, "fnsave [rax]"), (64, "frstor [rax]"), (64, "fldcw [rax]"),
     (64, "fsin"), (64, "fcmovb st0, st1"), (64, "fbld [rax]"),
-    # --- VEX ---------------------------------------------------------------
+    # VEX
     (64, "vaddps xmm1, xmm2, xmm3"), (64, "vaddps ymm1, ymm2, [rax]"),
     (64, "vaddpd ymm9, ymm10, ymm11"), (64, "vaddsd xmm1, xmm2, xmm3"),
     (64, "vmovss xmm1, [rax]"), (64, "vmovss xmm1, xmm2, xmm3"),
@@ -164,12 +172,12 @@ TESTS = [
     (64, "cmpbexadd [rax], ecx, edx"), (64, "tdpbf8ps tmm1, tmm2, tmm3"),
     (64, "tdphf8ps tmm1, tmm2, tmm3"), (64, "urdmsr rax, 0x12345"),
     (64, "rdmsr rax, 0x12345"), (64, "wrmsrns 0x12345, rax"),
-    # --- XOP ---------------------------------------------------------------
+    # XOP
     (64, "vpcmov xmm1, xmm2, xmm3, xmm4"), (64, "vprotb xmm1, xmm2, 3"),
     (64, "vprotb xmm1, xmm2, xmm3"), (64, "vphaddbw xmm1, xmm2"),
     (64, "blcfill eax, ecx"), (64, "blsfill rax, rcx"),
     (64, "bextr eax, ecx, 0x12345"), (64, "llwpcb eax"),
-    # --- EVEX: vector lengths, masking, broadcast, rounding ----------------
+    # EVEX: vector lengths, masking, broadcast, rounding
     (64, "vaddps zmm1, zmm2, zmm3"), (64, "vaddps xmm17, xmm2, xmm3"),
     (64, "vaddps ymm17, ymm2, ymm3"), (64, "vaddps zmm1{k1}{z}, zmm2, [rax]{1to16}"),
     (64, "vaddps ymm1{k2}, ymm2, [rax]{1to8}"),
@@ -194,7 +202,7 @@ TESTS = [
     (64, "vfcmaddcph zmm1, zmm2, zmm3"), (64, "vmovw xmm1, word [rax]"),
     (64, "vmovsh xmm1, xmm2, xmm3"), (64, "{evex} vpextrw eax, xmm1, 3"),
     (64, "{evex} vmovd xmm1, eax"), (64, "vpord xmm1, xmm2, xmm3"),
-    # --- APX: REX2, promoted EVEX, map 4 ------------------------------------
+    # APX: REX2, promoted EVEX, map 4
     (64, "add r16, rax"), (64, "mov r31d, [r17+r18*2]"), (64, "push r20"),
     (64, "pushp rax"), (64, "popp rbx"), (64, "imul r16d, r17d"),
     (64, "movzx r16d, r17b"), (64, "jmpabs 0x1122334455667788"),
@@ -219,7 +227,7 @@ TESTS = [
     (64, "{evex} shld eax, ecx, 3"), (64, "{evex} tileloadd tmm1, [rax+rbx*1]"),
     (64, "{evex} urdmsr rax, 0x12345"), (64, "urdmsr r16, 0x12345"),
     (64, "rdmsr r17, 0x12345"), (64, "senduipi rax"),
-    # --- 32-bit mode --------------------------------------------------------
+    # 32-bit mode
     (32, "add ecx, edx"), (32, "add cx, dx"), (32, "inc ecx"), (32, "dec esi"),
     (32, "pusha", "pushad"), (32, "pushaw", "pusha"), (32, "popad"),
     (32, "call 0x1234:0x56789abc"), (32, "jmp 0x1234:0x56789abc"),
@@ -234,7 +242,7 @@ TESTS = [
     (32, "vaddps xmm1, xmm2, xmm3"), (32, "vaddps zmm1, zmm2, zmm3"),
     (32, "andn eax, ecx, edx"), (32, "kmovw k1, k2"), (32, "sysenter"),
     (32, "rep movsd"), (32, "lock add dword [eax], 5"), (32, "xbegin $+0x100"),
-    # --- 16-bit mode --------------------------------------------------------
+    # 16-bit mode
     (16, "add cx, dx"), (16, "add ecx, edx"), (16, "cwde"), (16, "cbw"),
     (16, "jcxz $"), (16, "jecxz $"), (16, "mov ax, [0x1234]"),
     (16, "mov eax, [0x1234]"), (16, "mov ax, [bx+si+4]"), (16, "mov ax, [eax]"),
@@ -248,7 +256,7 @@ TESTS = [
 ]
 
 
-def expected_text(source):
+def expected_text(source: str) -> str:
     """The printed mnemonic a row must have for a NASM source line."""
     words = [w for w in re.sub(r"\{[^}]*\}", " ", source).split()
              if w not in PREFIX_WORDS]
@@ -259,11 +267,11 @@ def expected_text(source):
     return name
 
 
-def assemble(bits, sources, workdir):
+def assemble(bits: int, sources: list[str], workdir: str) -> dict[int, bytes | str]:
     """-> {index: bytes or error text} for the sources of one mode."""
-    asm = os.path.join(workdir, "t%d.asm" % bits)
-    lst = os.path.join(workdir, "t%d.lst" % bits)
-    out = {}
+    asm = Path(workdir, "t%d.asm" % bits)
+    lst = Path(workdir, "t%d.lst" % bits)
+    out: dict[int, bytes | str] = {}
     live = dict(enumerate(sources))
     while live:
         order = sorted(live)
@@ -271,13 +279,13 @@ def assemble(bits, sources, workdir):
             f.write("bits %d\n" % bits)
             f.writelines(live[i] + "\n" for i in order)
         run = subprocess.run(["nasm", "-w-all", "-f", "bin", "-l", lst, "-o",
-                              os.path.join(workdir, "t.bin"), asm],
+                              Path(workdir, "t.bin"), asm],
                              capture_output=True, text=True)
-        bad = {}
+        bad: dict[int, str] = {}
         for m in re.finditer(r":(\d+): error: (.*)", run.stderr):
             bad.setdefault(order[int(m.group(1)) - 2], m.group(2))
         if run.returncode != 0 and not bad:
-            raise SystemExit("nasm failed: " + run.stderr.strip())
+            raise NasmError("nasm failed: " + run.stderr.strip())
         if not bad:
             code = read_listing(lst)
             out.update((order[n - 2], code.get(n, b"")) for n in range(2, len(order) + 2))
@@ -288,9 +296,9 @@ def assemble(bits, sources, workdir):
     return out
 
 
-def read_listing(path):
+def read_listing(path: Path) -> dict[int, bytes]:
     """NASM listing -> {source line number: bytes}."""
-    code = {}
+    code: dict[int, bytes] = {}
     with open(path, encoding="ascii", errors="replace") as f:
         for line in f:
             m = re.match(r"^\s*(\d+) [0-9A-F]{8} ([0-9A-F]+)-?(?:\s|$)", line)
@@ -300,14 +308,12 @@ def read_listing(path):
     return code
 
 
-# --------------------------------------------------------------------------
 # the splitter: bytes -> (space, map, opcode, state)
-# --------------------------------------------------------------------------
 
 SEGMENT_PREFIXES = (0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65)
 
 
-def split(code, bits):
+def split(code: bytes, bits: int) -> tuple[str, int, int, dict[str, int]]:
     """Cut one instruction into the fields a row lookup needs."""
     mode = {16: 0, 32: 1, 64: 2}[bits]
     st = dict(p66=0, rep=0, lock=0, a67=0, w=0, rex2=0, b3=0, b4=0, pp=0,
@@ -368,15 +374,14 @@ def split(code, bits):
     return space, mapno, opcode, st
 
 
-# --------------------------------------------------------------------------
 # lookup
-# --------------------------------------------------------------------------
 
-def cube_accepts(cube, state):
+def cube_accepts(cube: dict[str, list[int]], state: dict[str, int]) -> bool:
     return all(state[var] in values for var, values in cube.items())
 
 
-def matching_rows(db, space, mapno, opcode, state):
+def matching_rows(db: dict[str, Any], space: str, mapno: int, opcode: int,
+                  state: dict[str, int]) -> list[dict[str, Any]]:
     full = dict(db["meta"]["features"])
     full.update(state)
     return [row for row in db["index"].get((space, mapno, opcode), ())
@@ -384,7 +389,8 @@ def matching_rows(db, space, mapno, opcode, state):
                    if opcode in m["opcodes"] for c in m["cubes"])]
 
 
-def row_text(db, row, opcode, state):
+def row_text(db: dict[str, Any], row: dict[str, Any], opcode: int,
+             state: dict[str, int]) -> str:
     name = row["mnemonic"]
     if row["cc"]:
         code = opcode & 15 if row["cc"]["source"] == "opcode" else \
@@ -393,10 +399,10 @@ def row_text(db, row, opcode, state):
     return db["texts"][db["ids"].index(name)]
 
 
-def load_rows(path):
+def load_rows(path: str | Path) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:
         db = json.load(f)
-    index = {}
+    index: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
     for row in db["rows"]:
         for m in row["match"]:
             for op in m["opcodes"]:
@@ -407,7 +413,8 @@ def load_rows(path):
     return db
 
 
-def check(db, bits, want, code, covered):
+def check(db: dict[str, Any], bits: int, want: str, code: bytes | str,
+          covered: set[tuple[str, int]]) -> str | None:
     """-> None when the test passes, else the failure text.
 
     A passing test adds its (space, map) to ``covered``.
@@ -430,11 +437,24 @@ def check(db, bits, want, code, covered):
     return None
 
 
-def main(argv):
-    here = os.path.dirname(os.path.abspath(__file__))
-    path = argv[1] if len(argv) > 1 else os.path.join(here, "..", "build", "rows.json")
+def main(argv: list[str]) -> int:
+    here = Path(os.path.abspath(__file__)).parent
+    path = argv[1] if len(argv) > 1 else str(here.parent / "build" / "rows.json")
+    try:
+        return run(path)
+    except NasmError as e:
+        print(e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("gen_check: %s" % e, file=sys.stderr)
+        return 1
+
+
+def run(path: str) -> int:
+    """Assemble every test and look it up in the rows at ``path``."""
     db = load_rows(path)
-    failures, covered = [], set()
+    failures: list[str] = []
+    covered: set[tuple[str, int]] = set()
     with tempfile.TemporaryDirectory() as work:
         for bits in (16, 32, 64):
             tests = [t for t in TESTS if t[0] == bits]
