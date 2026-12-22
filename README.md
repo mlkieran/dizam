@@ -285,6 +285,37 @@ never disagree:
 `insn` does not need to be initialised. Every byte of it is written on every
 path, including error paths.
 
+### `dz_id`: identify now, fill later
+
+```c
+int  dz_id(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode);
+void dz_fill(struct dz_insn *insn);
+```
+
+`dz_id` does the part of `dz_decode` that says which instruction this is, in a
+bit over half the time. It returns what `dz_decode` returns. `dz_fill` then
+computes the rest, and the two together give exactly the `struct dz_insn` that
+`dz_decode` gives. Use the pair when you scan a lot of code and look closely at
+little of it:
+
+```c
+n = dz_id(&insn, ptr, avail, DZ_64);
+if (n > 0 && insn.mnem == DZ_MN_CALL) {
+	dz_fill(&insn);
+	callee = dz_target(&insn, addr);
+}
+```
+
+After `dz_id` these fields are valid: `len`, `opc_off`, `imm_sz`, `enc`, `mnem`,
+`form`, `opcode`, `modrm`, `sib`, `ext`, `pfx`, `err`, and in `flags` the bits
+`DZ_IF_MODRM`, `DZ_IF_SIB` and `DZ_IF_REL`. The others hold working data until
+`dz_fill` has run, and `DZ_IF_PART` is set in `flags` to say so.
+
+**Call `dz_fill` before `dz_ops`, `dz_detail`, `dz_target` or `dz_format`.** They
+do not check, and give wrong answers without it. `dz_fill` needs neither the
+code bytes nor the mode, and does nothing to a structure that is already
+complete.
+
 ### Linear disassembly
 
 ```c
@@ -1430,6 +1461,7 @@ differ.
 |---|---|
 | `dz_len` | 7.7 |
 | `dz_decode` | 18 |
+| `dz_id` | 11 |
 | `dz_ops` | 13 on top of decode |
 | `dz_detail` | 17 on top of decode |
 | `dz_format` | 18 on top of decode |
@@ -1522,6 +1554,8 @@ What changes in behaviour, compared with the classic 2009 HDE64:
   address yourself.
 - **`dz_enc` assumes address 0.** For a branch or RIP-relative operand that
   names a real address, use `dz_enc_at`.
+- **After `dz_id`, call `dz_fill`** before using operands, targets or text
+  (section 5).
 - **The emitter scribbles ahead.** Unlike `dz_enc`, `dz_emit` may overwrite up
   to 23 bytes after the instruction, inside `buf + cap` (section 9).
 - **Register numbers versus register ids.** `insn.reg` and `insn.rm` are plain

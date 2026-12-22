@@ -17,6 +17,18 @@ int ex_len(const void *ptr, dz_usize avail)
 	return n;
 }
 
+void ex_id(const void *ptr, dz_usize avail, dz_u64 addr)
+{
+	struct dz_insn insn;
+	int n;
+
+	n = dz_id(&insn, ptr, avail, DZ_64);
+	if (n > 0 && insn.mnem == DZ_MN_CALL) {
+		dz_fill(&insn);
+		branch_to = dz_target(&insn, addr);
+	}
+}
+
 void ex_print(const void *ptr, dz_usize avail, dz_u64 addr)
 {
 	struct dz_insn insn;

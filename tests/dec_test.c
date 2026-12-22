@@ -44,6 +44,25 @@
 #define DZ_IMPLEMENTATION
 #include "../dizam.h"
 
+#ifdef DEC_TWO_STEP
+/* every check again through the light call and its completion */
+static int two_step(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode)
+{
+	int r = dz_id(insn, buf, avail, mode);
+	dz_u32 set = insn->flags & (DZ_IF_MODRM | DZ_IF_SIB | DZ_IF_REL);
+	dz_u32 key = insn->err << 8 | insn->imm_sz;
+
+	dz_fill(insn);
+	dz_fill(insn); /* the second call must change nothing */
+	/* what dz_id already gave must stand */
+	if ((insn->flags & (DZ_IF_MODRM | DZ_IF_SIB | DZ_IF_REL)) != set ||
+	    (insn->imm_sz | (dz_u32)insn->err << 8) != key)
+		insn->len ^= 0x80;
+	return r;
+}
+#define dz_decode two_step
+#endif
+
 #define MAXV  255 /* longest vector */
 #define PAD   64  /* poison after the input */
 #define NSHOW 5	  /* failures printed per group */

@@ -4,9 +4,9 @@
  * Copyright (c) 2026 Kieran
  * MIT licence; the text is at the end of this file.
  *
- * STATUS: partial.  Implemented and tested: dz_len, dz_decode, dz_ops,
- * dz_detail, dz_target, dz_format, dz_mnem_name, dz_reg_name, dz_mnem_find,
- * dz_version, the operand constructors and the dz_enc / dz_emit macros.
+ * STATUS: partial.  Implemented and tested: dz_len, dz_decode, dz_id,
+ * dz_fill, dz_ops, dz_detail, dz_target, dz_format, dz_mnem_name,
+ * dz_reg_name, dz_mnem_find, dz_version, the operand constructors and the dz_enc / dz_emit macros.
  * Declared but not yet defined: dz_mods, the encoder, the emitter and the
  * relocation helpers.  See README.md for the contract and PLAN.md for the
  * build order.
@@ -283,6 +283,7 @@ enum {
 #define DZ_IF_REL    0x10
 #define DZ_IF_VSIB   0x20
 #define DZ_IF_BCST   0x40
+#define DZ_IF_PART   0x80 /* from dz_id: dz_fill has not run yet */
 
 /* insn.pfx */
 #define DZ_PFX_66   0x0001
@@ -3487,6 +3488,8 @@ DZ__AINLINE struct dz_op dz_a32(struct dz_op mem)
 
 DZ_API int dz_len(const void *buf, dz_usize avail, dz_u32 mode);
 DZ_API int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode);
+DZ_API int dz_id(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode);
+DZ_API void dz_fill(struct dz_insn *insn);
 DZ_API int dz_ops(const struct dz_insn *insn, struct dz_op *ops, dz_u32 max_ops);
 DZ_API void dz_detail(const struct dz_insn *insn, struct dz_info *info);
 DZ_API dz_u64 dz_target(const struct dz_insn *insn, dz_u64 addr);
@@ -9333,14 +9336,65 @@ static DZ__NOINL DZ__FN int dz__fill_any(struct dz_insn *insn, const dz_u8 *p,
 	return dz__fill(insn, p, st, mode, 0);
 }
 
-/* dz_decode for everything its fast path leaves, through the parser */
+/*
+ * dz_id: the fields that identify the instruction, and in the place of the
+ * others what dz_fill needs to compute them: the shape and mrm entries, the
+ * mode, and the code bytes that hold the displacement and the immediate.
+ */
+DZ__STAGE DZ__FN int dz__part(struct dz_insn *insn, const dz_u8 *p, const struct dz__st *st,
+			      dz_u32 mode, dz_u32 leg)
+{
+	dz_u8 *o = (dz_u8 *)insn;
+	dz_u32 c = st->c, e = st->e, x = st->x, row = st->row, n = st->n, il = st->il;
+	dz_u32 hm = st->la >> 4, sib = (st->mi >> 4) & hm, ok = (dz_u32)(row >= DZ__ROW_BIAS), t;
+
+	/* condition code, as in dz__fill */
+	t = !leg && ((c >> DZ__CL_EVEX) & 7) == 4 ? ((e >> 24) & 15) ^ 8 : st->op & 15;
+	/* len, opc_off, shape, mrm */
+	DZ__ST32(o, n | (dz_u32)st->i << 8 | (dz_u32)st->la << 16 | (dz_u32)st->mi << 24);
+	/* mode, 0, imm_sz, enc */
+	DZ__ST32(o + 4, (mode & 3) | il << 16 | (dz_u32)st->smi << 24);
+	insn->mnem = (dz_u16)(st->w + (t & (0u - ((c >> DZ__CL_CC) & 1))));
+	insn->form = (dz_u16)(row & (0u - ok));
+	/* opcode, modrm, sib, 0 */
+	DZ__ST32(o + 12, st->op | (x & (0xff00 & (0u - hm))) | (x & (0xff0000 & (0u - sib))));
+	insn->ext = e;
+	insn->pfx = st->pfx;
+	insn->seg = 0xff;
+	insn->flags = (dz_u8)(DZ_IF_PART | hm | sib << 1 | ((c >> DZ__CL_REL) & 1) << 4);
+	DZ__ST32(o + 24, 0);
+	DZ__ST32(o + 28, (row & (0u - (ok ^ 1))) << 16);
+	/* code bytes: 8 from after the opcode, 8 from the immediate */
+	DZ__ST32(o + 32, DZ__LD32(p + st->i + 1));
+	DZ__ST32(o + 36, DZ__LD32(p + st->i + 5));
+	DZ__ST32(o + 40, DZ__LD32(p + n - il));
+	DZ__ST32(o + 44, DZ__LD32(p + n - il + 4));
+	if (dz__unlikely(!(ok | (mode & DZ_F_LAX))))
+		return DZ_E_INVALID;
+	return (int)n;
+}
+
+static DZ__NOINL DZ__FN int dz__part_any(struct dz_insn *insn, const dz_u8 *p,
+					 const struct dz__st *st, dz_u32 mode)
+{
+	return dz__part(insn, p, st, mode, 0);
+}
+
+/*
+ * dz_decode and dz_id for everything the fast path leaves, through the parser.
+ * DZ__PART in mode means dz_id: a fifth argument would push the frame of
+ * dz_decode past 256 bytes on Win64.
+ */
+#define DZ__PART 0x80000000u
 static DZ__NOINL DZ__FN int dz__decode_slow(struct dz_insn *insn, const dz_u8 *p, dz_usize avail,
 					    dz_u32 mode)
 {
 	DZ__UNINIT dz_u64 win[3];
 	DZ__UNINIT struct dz__st st;
+	dz_u32 part = mode & DZ__PART;
 	int n;
 
+	mode &= ~DZ__PART;
 	if (avail < DZ__WIN) {
 		if (!avail)
 			return dz__fail(insn, DZ_E_TRUNC, DZ_ERR_TRUNC);
@@ -9351,10 +9405,14 @@ static DZ__NOINL DZ__FN int dz__decode_slow(struct dz_insn *insn, const dz_u8 *p
 	if (n < 0)
 		return dz__fail(insn, n, st.err);
 	dz__ident_any(&st, p, mode);
+	if (part)
+		return dz__part_any(insn, p, &st, mode);
 	return dz__fill_any(insn, p, &st, mode);
 }
 
-DZ_API DZ__FN int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode)
+/* part: dz_id, else dz_decode */
+DZ__STAGE DZ__FN int dz__decode(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode,
+				dz_u32 part)
 {
 	const dz_u8 *p = (const dz_u8 *)buf;
 	DZ__UNINIT struct dz__st st;
@@ -9370,10 +9428,10 @@ DZ_API DZ__FN int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avai
 	 * at the displacement and at the immediate.
 	 */
 	if (dz__unlikely(avail < DZ__WIN))
-		return dz__decode_slow(insn, p, avail, mode);
+		return dz__decode_slow(insn, p, avail, mode | (part ? DZ__PART : 0));
 	DZ__HEAD_NP(p);
 	if (dz__unlikely(la >= 0x20)) /* prefix, escape, special, no form */
-		return dz__decode_slow(insn, p, avail, mode);
+		return dz__decode_slow(insn, p, avail, mode | (part ? DZ__PART : 0));
 	/* PLAN 7.2, keeping what dz_len drops; n <= 15 < avail */
 	t = ((mode & 3) << 2 | ((rb >> 1) & 4)) + ((mode >> 4) & 16);
 	il = DZ__T_IMMK(t, la & 15) & ~(0u - (dz_u32)(((la & 15) >= 13) & ((x & 0x3000) != 0)));
@@ -9390,7 +9448,54 @@ DZ_API DZ__FN int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avai
 	st.il = (dz_u8)il;
 	st.n = (dz_u8)n;
 	dz__ident(&st, p, mode, 1);
+	if (part)
+		return dz__part(insn, p, &st, mode, 1);
 	return dz__fill(insn, p, &st, mode, 1);
+}
+
+DZ_API DZ__FN int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode)
+{
+	return dz__decode(insn, buf, avail, mode, 0);
+}
+
+DZ_API DZ__FN int dz_id(struct dz_insn *insn, const void *buf, dz_usize avail, dz_u32 mode)
+{
+	return dz__decode(insn, buf, avail, mode, 1);
+}
+
+DZ_API DZ__FN void dz_fill(struct dz_insn *insn)
+{
+	const dz_u8 *o = (const dz_u8 *)insn;
+	DZ__UNINIT dz_u64 win[3];
+	DZ__UNINIT struct dz__st st;
+	dz_u8 *w = (dz_u8 *)win;
+	dz_u32 i, n, il, mnem = insn->mnem;
+
+	if (!(insn->flags & DZ_IF_PART))
+		return;
+	/* put the state of the parse and the code bytes back where they were */
+	i = insn->opc_off;
+	n = insn->len;
+	il = insn->imm_sz;
+	st.e = insn->ext;
+	st.x = (dz_u32)insn->modrm << 8 | (dz_u32)insn->sib << 16;
+	st.row = insn->form ? insn->form : insn->err; /* error rows have the id of their err */
+	st.c = DZ__T_ROW_CW(st.row);
+	st.pfx = insn->pfx;
+	st.w = 0;
+	st.i = (dz_u8)i;
+	st.smi = insn->enc;
+	st.la = insn->modrm_off;
+	st.mi = insn->disp_off;
+	st.il = (dz_u8)il;
+	st.n = (dz_u8)n;
+	st.op = insn->opcode;
+	DZ__ST32(w + i + 1, DZ__LD32(o + 32));
+	DZ__ST32(w + i + 5, DZ__LD32(o + 36));
+	DZ__ST32(w + n - il, DZ__LD32(o + 40));
+	DZ__ST32(w + n - il + 4, DZ__LD32(o + 44));
+	(void)dz__fill_any(insn, w, &st, insn->imm_off);
+	insn->mnem = (dz_u16)mnem;
 }
 
 /* ModRM is present and names no memory: the register form */

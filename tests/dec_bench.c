@@ -175,7 +175,7 @@ static volatile unsigned long long sink;
 #define DEC_NO_FMT
 #endif
 
-enum { K_LEN, K_DEC, K_HDE, K_OPS, K_DETAIL, K_FMT, K_NAME, K_DECFMT };
+enum { K_LEN, K_DEC, K_ID, K_HDE, K_OPS, K_DETAIL, K_FMT, K_NAME, K_DECFMT };
 
 static unsigned long sweep(int k)
 {
@@ -196,6 +196,11 @@ static unsigned long sweep(int k)
 			r = dz_len(code + off, ncode + PAD - off, DZ_64);
 			if (r <= 0)
 				r = 1;
+		} else if (k == K_ID) {
+			r = dz_id(&insn, code + off, ncode + PAD - off, DZ_64);
+			sum += insn.mnem;
+			if (r <= 0)
+				r = insn.len ? insn.len : 1;
 		} else if (k == K_DEC) {
 			r = dz_decode(&insn, code + off, ncode + PAD - off, DZ_64);
 			sum += insn.mnem;
@@ -443,6 +448,7 @@ int main(int argc, char **argv)
 
 	time_sweep(K_LEN, "dz_len");
 	time_sweep(K_DEC, "dz_decode");
+	time_sweep(K_ID, "dz_id");
 #ifdef DEC_HDE
 	time_sweep(K_HDE, "hde64");
 #endif
