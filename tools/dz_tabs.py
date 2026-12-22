@@ -369,20 +369,25 @@ def _format_accessors(group: Callable[..., list[str]]) -> list[str]:
     return out
 
 
+# the tables dz_len reads; DZ_LEN_ONLY keeps nothing else
+LENGTH = ("imm_k", "pfx_set", "pfx_clr", "sm", "lt", "mrm")
+
+
 def _blocks(T: Tables) -> list[tuple[str, list[str]]]:
-    """Members in struct order as (guard macro or "", names).  The optional
-    blocks come first and each ends on 8 bytes, so that compiling one out
-    never moves padding into the struct."""
+    """Members in struct order as (guard macro or "", names).  Every block
+    but the last ends on 8 bytes, so that compiling one out never moves
+    padding into the struct.  The unguarded block is what dz_len reads."""
     out = [("DZ__LOOKUP", list(T.lookup)), ("DZ__FORMAT", list(T.format)),
            ("DZ__DETAIL", list(T.detail))]
-    for guard, members in out:
-        size = sum(T.sizes[n] for n in members)
-        if size % 8:
-            raise EmitError("the %s block is %d bytes" % (guard, size))
     taken = {n for _, members in out for n in members}
     hot = sorted((n for n in T.arrays if n not in taken),
                  key=lambda n: -_BYTES[T.arrays[n][0]])
-    return out + [("", hot)]
+    out.append(("", [n for n in hot if n in LENGTH]))
+    for guard, members in out:
+        size = sum(T.sizes[n] for n in members)
+        if size % 8:
+            raise EmitError("the %s block is %d bytes" % (guard or "length", size))
+    return out + [("DZ__DECODE", [n for n in hot if n not in LENGTH])]
 
 
 def emit(T: Tables, meta: dict[str, Any]) -> str:
@@ -392,7 +397,8 @@ def emit(T: Tables, meta: dict[str, Any]) -> str:
         (name, "0x%08xu" % value if value > 0xFFFF else "0x%x" % value, note)
         for name, (value, note) in T.defines.items()])
     blocks = _blocks(T)
-    out += ["", "#if !defined(DZ_LEN_ONLY) && !defined(DZ_NO_DETAIL)", "#define DZ__DETAIL",
+    out += ["", "#ifndef DZ_LEN_ONLY", "#define DZ__DECODE", "#endif",
+            "#if !defined(DZ_LEN_ONLY) && !defined(DZ_NO_DETAIL)", "#define DZ__DETAIL",
             "#endif",
             "#if defined(DZ__DETAIL) && !defined(DZ_NO_FORMAT) && !defined(DZ_NO_DECODER)",
             "#define DZ__FORMAT", "#endif",
