@@ -4,14 +4,15 @@
 usage: python tools/dz_style.py [--clang-format PATH] [FILE ...]
        python tools/dz_style.py --self-test
 
-FILE defaults to dizam.h and tests/*.c.  Each file must be left unchanged by
+FILE defaults to dizam.h, dz_smoke.c and tests/*.c.  Each file must be left unchanged by
 clang-format with the repository's .clang-format (run as --dry-run --Werror),
 and may hold no `//` comment and no line wider than 100 columns (tabs at 8).
 
 dizam.h is checked whole: the generator writes its two regions in the same
 layout, and the table initialiser it emits sits between
 /* clang-format off */ and /* clang-format on */, so the column checks still
-apply to it.
+apply to it.  The vector data of dz_smoke.c, between DZ_VECTORS_BEGIN and
+DZ_VECTORS_END, is one vector per line and may be wider than the limit.
 
 Prints `file:line: rule: text` per finding; exit 0 clean, 1 findings, 2 when
 clang-format cannot be run.
@@ -69,7 +70,12 @@ def text_rules(name: str, text: str) -> list[tuple[str, int, str, str]]:
     out = []
     for ln in line_comments(text):
         out.append((name, ln, "comment", "`//` comment (use /* */)"))
+    vectors = False
     for ln, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+        if line.startswith(("/* DZ_VECTORS_BEGIN", "/* DZ_VECTORS_END")):
+            vectors = "BEGIN" in line
+        if vectors:
+            continue
         w = len(line.expandtabs(8))
         if w > LIMIT:
             out.append((name, ln, "width", "%d columns, the limit is %d" % (w, LIMIT)))
@@ -136,6 +142,8 @@ SELF = [
     ("clang-format", GOOD.replace("\tint y", "    int y")),
     ("comment", GOOD.replace("\treturn 0;", "\treturn 0; // none")),
     ("width", GOOD.replace("/*\n", "/* " + "x" * 98 + "\n", 1)),
+    ("clean", GOOD + "/* DZ_VECTORS_BEGIN */\n/* " + "x" * 98 + " */\n/* DZ_VECTORS_END */\n"),
+    ("width", GOOD + "/* DZ_VECTORS_BEGIN */\n/* DZ_VECTORS_END */\n/* " + "x" * 98 + " */\n"),
 ]
 
 
@@ -169,7 +177,7 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(__doc__)
             return 2
         paths = [Path(a) for a in args] or \
-            [ROOT / "dizam.h"] + sorted((ROOT / "tests").glob("*.c"))
+            [ROOT / "dizam.h", ROOT / "dz_smoke.c"] + sorted((ROOT / "tests").glob("*.c"))
         out = check(exe, paths)
     except StyleError as e:
         sys.stderr.write("dz_style: %s\n" % e)

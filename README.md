@@ -1327,11 +1327,12 @@ produced by regenerating the tables, not by a macro. See PLAN.md, section 6.
 ## 14. Instruction coverage
 
 The tables are generated from Intel XED, pinned at `v2026.11.29`, plus small
-overlays. The version is available at run time and compile time:
+overlays. The library version is available at run time and compile time; the XED version
+is stated in the header's table comment:
 
 ```c
 dz_u32 v = dz_version();                 /* DZ_VERSION: major << 16 | minor << 8 | patch */
-/* string macros: DZ_DB_XED_TAG, DZ_DB_SDM_REV, DZ_DB_APX_REV, DZ_DB_AVX10_REV */
+
 ```
 
 | Encoding space | Contents |
@@ -1375,8 +1376,8 @@ Some byte sequences that decoders commonly get wrong, and what dizam does:
 
 ## 15. The smoketest
 
-`dz_smoke.c` is one file that exercises every public function. It needs only
-`<stdio.h>`.
+`dz_smoke.c` is one file that checks the whole decoder. It needs only `dizam.h`
+and a C compiler.
 
 ```
 gcc      -O2 -o dz_smoke     dz_smoke.c
@@ -1385,68 +1386,39 @@ clang-cl /O2 dz_smoke.c /Fe:dz_smoke.exe
 ```
 
 ```
-dz_smoke              run everything
-dz_smoke -q           quick: sample the big enumerations 1 in 16
-dz_smoke -g dec.evex  run one group
+dz_smoke              run everything (about 2 seconds)
+dz_smoke -q           quick: a sample of the enumeration and random strings
+dz_smoke -g dec.evex  run one group; -g dec runs all dec.* groups
 dz_smoke -v           print every failure, not just the first five
 dz_smoke -m           print the configuration it was built with
 ```
 
-The smoketest tests the configuration it is built with. To cover the other
-code paths, build and run it again with `-m32`, with `-DDZ_PORTABLE_LOADS`, as
-C++ (`g++ -x c++ dz_smoke.c`), and with
-`-DDZ_CFG_ATT -DDZ_CFG_NAME_LOOKUP -DDZ_CFG_KNC`. With `-DDZ_LEN_ONLY` or a
-`DZ_NO_*` macro, groups whose API is compiled out print `[SKIP]` and do not
-count as failures. Under `DZ_NO_VEX`, `DZ_NO_EVEX` or `DZ_NO_AMD` the vectors
-for the removed rows are compiled out of every group, and a `dec.*` group left
-with no vectors prints `[SKIP]`.
+It prints one line per group and a summary. The exit code is 0 when every group
+passes, 1 on a failure and 2 on a usage error.
 
-Output is one line per group, and the exit code is 0 only when every group
-passes (1 on any failure, 2 on a usage error):
-
-```
-[PASS] dec.evex              1234/1234
-[FAIL] edge                    57/58
-  #41 mode=64 bytes=66e800000000 want len=6 got len=4
-dizam smoke: 34/35 groups passed
-```
+It tests the configuration it is built with. Build it again as C++, or with
+`-DDZ_PORTABLE_LOADS`, `-DDZ_CFG_NAME_LOOKUP`, `-DDZ_NO_FORMAT`,
+`-DDZ_NO_DETAIL` or `-DDZ_LEN_ONLY`, to cover those. Groups that are compiled
+out print `[SKIP]`. With `-DDZ_SMOKE_GUARD` every input ends at an inaccessible
+page, so reading past the buffer faults.
 
 | Group | What it checks |
 |---|---|
-| `api` | Structure sizes, field offsets, constant values, `dz_version`, `dz_selftest` when built in |
-| `len.16`, `len.32`, `len.64` | `dz_len` on every test vector |
-| `dec.*` | Length and mnemonic, one group per encoding space (`map0`, `0f`, `0f38`, `0f3a`, `x87`, `3dnow`, `vex`, `evex`, `evex4`, `rex2`, `xop`, `amx`, `sys`; `knc` only with `DZ_CFG_KNC`) |
-| `ops` | `dz_ops`: kind, size, access and register ids for every vector |
-| `detail` | `dz_detail`: register masks, flag sets, ISA, category, CPL for every vector |
-| `target` | `dz_target` for rel8/rel16/rel32, RIP-relative, moffs and JMPABS, including address wrap in 16- and 32-bit mode |
-| `flags` | One accepted and one rejected vector for each `DZ_F_*` decode flag |
-| `edge` | The known hard cases, in both vendor settings |
-| `tier` | `dz_len` and `dz_decode` always agree |
-| `init` | Decode into a structure pre-filled with `0x00` and with `0xFF`: all 48 bytes match |
-| `cover` | Every instruction form is hit by at least one test |
-| `misc` | `dz_nop` for n = 0..32 in each mode decodes back to NOPs only; `dz_mnem_find(dz_mnem_name(id))` returns `id`, or the lower id that prints the same text; every register id has a distinct `dz_reg_name`; `dz_find_form` + `dz_enc_form` equals `dz_enc_ops`; `dz_mods` round-trip |
-| `enc` | Encode vectors, including shortest-form choices and immediate range rules |
-| `rt.rows` | For every form: build operands, encode, decode, compare |
-| `rt.enum` | Enumerate the opcode space; whatever decodes must re-encode and decode back the same, never longer |
-| `trunc` | Every shortened copy of every valid vector returns `DZ_E_TRUNC`; a shortened error vector returns `DZ_E_TRUNC` or its original error; bytes after the instruction never change the result |
-| `rand` | Random bytes: tiers agree; the result never depends on bytes outside the window |
-| `fmt`, `fmt.cap` | Formatted text; every buffer size from 0 to full |
-| `asm` | Labels both ways, `DZ_SHORT` failure, table exhaustion, sticky errors, align, relax, `dz_emit_ops`, `dz_emit_form`, `dz_asm_pos`, `dz_label_off` |
-| `reloc` | Every rewrite case of `dz_reloc`, `dz_retarget`, `dz_jmp_to` |
+| `dec.*` | Length, mnemonic and text, per encoding space |
+| `api`, `fields` | Layouts and constants; every member of `struct dz_insn` |
+| `cover` | Every instruction row is reached |
+| `ops`, `detail`, `target` | Operands, register and flag effects, addresses |
+| `fmt`, `fmt.cap`, `names` | Format options, every buffer size, names |
+| `edge` | Hard cases and each implemented `DZ_F_*` flag |
+| `tier`, `trunc`, `init` | `dz_len` and `dz_decode` agree; truncated input; every output byte is written |
+| `enum`, `rand` | 12 million enumerated encodings against checksums; 2 million random strings |
+| `guard` | Only with `DZ_SMOKE_GUARD` |
 
-That is 35 groups in a default build; `dec.knc` is the 36th.
-
-The default build shows that results do not depend on bytes outside the
-window, not that no load touches them. Built with `-DDZ_SMOKE_GUARD` (which
-adds `mmap` / `VirtualAlloc`) every input is also placed flush against an
-inaccessible page, so any over-read faults. The fuzzing harness in PLAN.md
-checks the same thing with AddressSanitizer.
-
-The expected values are not written by hand and are not produced by dizam
-itself. Each byte vector is assembled by NASM, Clang and GNU as, disassembled
-by GNU objdump and llvm-objdump, and accepted only when at least two
-independent tool lineages (NASM, LLVM, binutils) agree. Operand and detail
-expectations come from the XED database through a separate reference decoder.
+Expected values come from Intel XED's data through a separate Python decoder,
+never from `dizam.h`. NASM, GNU objdump or llvm-objdump confirms 8,321 of the
+8,698 `dec.*` vectors. Register and flag effects have no such confirmation.
+`tools/dz_vec.py` writes the vectors, and `tests/smoke_mutate.py` breaks the
+header on purpose to check that the smoketest notices.
 
 ## 16. Size and speed
 
@@ -1569,7 +1541,7 @@ What changes in behaviour, compared with the classic 2009 HDE64:
 Not yet decided; see the open decisions in PLAN.md.
 
 The instruction tables are generated from Intel XED's data files, which are
-Apache-2.0. Whatever licence dizam takes, the header will carry the Apache-2.0
-text and a "derived from Intel XED, modified" notice. That combines cleanly
+Apache-2.0. `dizam.h` carries that licence text and a notice that its tables are
+derived from XED and modified; keep both when you copy the file. That combines cleanly
 with MIT, BSD or Zlib. It may not be compatible with GPLv2-only projects such
 as Linux kernel modules; get advice before relying on that combination.

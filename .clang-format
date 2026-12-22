@@ -29,3 +29,4 @@ IncludeBlocks: Preserve
 ReflowComments: false
 MaxEmptyLinesToKeep: 1
 KeepEmptyLinesAtTheStartOfBlocks: false
+ForEachMacros: ['EACH_VEC']
