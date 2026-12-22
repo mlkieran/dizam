@@ -62,6 +62,7 @@ OVERLAY = HERE / "overlay"
 
 sys.path.insert(0, str(HERE))
 import dz_ids    # noqa: E402
+import dz_opd    # noqa: E402
 import dz_rows   # noqa: E402
 import dz_sel    # noqa: E402
 import dz_tabs   # noqa: E402
@@ -195,6 +196,26 @@ def overlay_patterns(db: dz_xed.Database, path: str) -> int:
 
 # JSON
 
+def overlay_flags(db: dz_xed.Database, path: str) -> int:
+    """Apply flags.dzo: written flag actions XED has wrong.  -> patterns changed."""
+    changed = 0
+    for no, fields in dz_rows.read_dzo(path):
+        iclass, fixes = fields[0], [f.split("-") for f in fields[1:]]
+        if not fixes or any(len(f) != 2 or f[1] not in ("mod", "0", "1", "u") for f in fixes):
+            raise dz_rows.BuildError("%s:%d: bad line" % (path, no))
+        hits = [p for p in db.patterns
+                if p["iclass"] in (iclass, iclass + "_LOCK") and p["flags"]]
+        if not hits:
+            raise dz_rows.BuildError("%s:%d: no pattern of %s has flags" % (path, no, iclass))
+        for p in hits:
+            head, _, items = p["flags"].lower().partition("[")
+            keep = [i for i in items.rstrip(" ]").split()
+                    if i.endswith("-tst") or i.split("-")[0] not in [n for n, _ in fixes]]
+            p["flags"] = "%s[ %s ]" % (head, " ".join(keep + ["-".join(f) for f in fixes]))
+            changed += 1
+    return changed
+
+
 def _plain(value: Any) -> Any:
     """Tuples and frozensets -> lists, for JSON."""
     if isinstance(value, (tuple, list)):
@@ -270,21 +291,23 @@ def rows_data(db: dz_xed.Database, model: dz_rows.Model) -> collections.OrderedD
         features=model.features.defaults(),
         variables={s: {v: sorted(vals) for v, vals in
                        dz_rows.space_domain(s, model.features).items()}
-                   for s in dz_rows.SPACES})
+                   for s in dz_rows.SPACES},
+        widths=db.widths)
     texts = [""] + [model.names.text_of[n] for n in model.ids[1:]]
     # one JSON round trip: stage 7 sees exactly what a reader of the file sees
     rows = [json.loads(json.dumps(row_json(r, model)),
                        object_pairs_hook=collections.OrderedDict)
             for r in model.rows]
+    # DZ_ISA_* names, index = id: XED's instruction-set names
+    isa = ["NONE"] + sorted({v for r in model.rows for v in r.values("isa")})
     return collections.OrderedDict(meta=meta, ids=list(model.ids), texts=texts,
-                                   rows=rows)
+                                   isa=isa, rows=rows)
 
 
 def write_rows(path: Path, data: dict[str, Any]) -> None:
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write('{"meta": %s,\n"ids": %s,\n"texts": %s,\n"rows": [\n'
-                % (json.dumps(data["meta"]), json.dumps(data["ids"]),
-                   json.dumps(data["texts"])))
+        f.write('{"meta": %s,\n"ids": %s,\n"texts": %s,\n"isa": %s,\n"rows": [\n'
+                % tuple(json.dumps(data[k]) for k in ("meta", "ids", "texts", "isa")))
         f.write(",\n".join(json.dumps(r) for r in data["rows"]))
         f.write("\n]}\n")
 
@@ -665,19 +688,22 @@ def report_tables(T: dz_sel.Tables) -> list[str]:
         out.append("  %-8s %-6s x %5d  %6d  %s" % (
             name, T.arrays[name][0], len(T.arrays[name][1]), n,
             "(length tier)" if name in dz_tabs.LENGTH_TIER else ""))
-    out.append("  length tier %d, length + decode %d" % (length, total))
+    out.append("  length tier %d, length + decode %d, operands + detail %d" % (
+        length, total - sum(T.sizes[n] for n in T.detail), sum(T.sizes[n] for n in T.detail)))
+    out.append("  operands and detail: " + ", ".join(
+        "%s %d" % kv for kv in T.detail_stats.items()))
     out += ["", "bit-packed against byte-aligned (entries, bits, bytes "
             "packed, bytes aligned); row, root, rix and shp are emitted at "
             "natural width for speed:"]
     for name, n, w, p, a, best in T.packing:
         out.append("  %-5s %5d x %2d bits: packed %5d, aligned %5d -> %s is "
                    "smaller" % (name, n, w, p, a, best))
-    out.append("  cls is emitted as dz_u32 (26 bits do not fit one unaligned "
-               "32-bit load at every bit offset); sm and vp as plain arrays.")
+    out.append("  the class word and both validity record numbers are inline in "
+               "row; sm is a plain array.")
     out.append("  validity: %d classes x 2 record numbers + %d records x 8 "
                "bytes = %d; two inline records per class would be %d" % (
                    s["validity_classes"], s["validity_records"],
-                   T.sizes["vp"] + T.sizes["rv"], T.validity_direct))
+                   2 * s["validity_classes"] + T.sizes["rv"], T.validity_direct))
     sh = T.share
     rw = T.logical_widths["row"]
     out += ["", "rows in more than one multi-row cell: %d (rows.json ids %s)"
@@ -755,6 +781,7 @@ def run(args: argparse.Namespace) -> int:
     parse_errors = db.errors()
     db.meta["n_overlay"] = overlay_patterns(
         db, os.path.join(args.overlay, "rows.dzo"))
+    overlay_flags(db, os.path.join(args.overlay, "flags.dzo"))
     names_path = os.path.join(args.overlay, "names.dzo")
     if args.update_names:
         added = update_names(db, names_path)
@@ -777,7 +804,7 @@ def run(args: argparse.Namespace) -> int:
         try:
             tables = dz_sel.build(dz_sel.Db(data), shapes_dict(lines),
                                   lambda label: clock("stage 7/8: " + label))
-        except dz_sel.BuildError as e:
+        except (dz_sel.BuildError, dz_opd.OpdError) as e:
             model.fail("stage 7", [str(e)])
     if tables is not None:
         for row in tables.db.rows:
@@ -790,8 +817,8 @@ def run(args: argparse.Namespace) -> int:
             if args.header and not tables.errors:
                 spliced = dz_tabs.splice(args.header, text)
                 # the DZ_MN_* constants must be the ids the row table holds
-                spliced |= dz_ids.splice(args.header, data["ids"])[0]
-        except dz_tabs.EmitError as e:
+                spliced |= dz_ids.splice(args.header, data["ids"], data["isa"])[0]
+        except (dz_tabs.EmitError, dz_ids.IdsError) as e:
             model.fail("stage 9", [str(e)])
         clock("stage 9: emit")
     write_rows(out / "rows.json", data)
@@ -815,7 +842,9 @@ def print_tables(T: dz_sel.Tables, header: str | None, spliced: bool | None) -> 
         print("  FAIL %s%s" % (label, " - " + note if note else ""))
     sizes, length, total = dz_tabs.sizes(T)
     print("  tables: " + ", ".join("%s %d" % kv for kv in sizes))
-    print("  length tier %d bytes, length + decode %d bytes" % (length, total))
+    detail = sum(T.sizes[n] for n in T.detail)
+    print("  length tier %d bytes, length + decode %d bytes, operands + detail %d bytes"
+          % (length, total - detail, detail))
     if header:
         print("  %s: %s" % (header, "NOT spliced (assertions failed)" if bad
                             else "tables spliced" if spliced else "up to date"))

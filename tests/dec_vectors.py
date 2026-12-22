@@ -407,6 +407,8 @@ class Model:
         vl_code = min(LL, 2)
         if kind == "avx512" and bb and mod == 3:
             vl_code = 2                    # rounding / SAE: L'L is not a length
+        if j is not None and prop(j["props"]["lig"], sv):
+            vl_code = 0                    # scalar: the length is ignored
         szs = {16: 1, 32: 2, 64: 3}[osz] | {16: 1, 32: 2, 64: 3}[asz] << 2 \
             | vl_code << 4 | mode << 6
 

@@ -23,7 +23,7 @@ import sys
 from collections.abc import Iterator
 from typing import Any
 
-LOOP_OK = ('prefix_scan', 'putc', 'relax_move')
+LOOP_OK = ('op_slots', 'prefix_scan', 'putc', 'relax_move')
 
 RE_IMPL = re.compile(r'^\s*#\s*ifdef\s+DZ_IMPLEMENTATION\b')
 RE_MARK = re.compile(r'/\*\s*dz:loop\s+([A-Za-z0-9_]+)\s*\*/')

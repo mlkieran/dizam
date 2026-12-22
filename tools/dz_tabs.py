@@ -26,11 +26,13 @@ import collections
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dz_ctext  # noqa: E402
+import dz_opd  # noqa: E402
 
 if TYPE_CHECKING:
     from dz_sel import Tables
@@ -43,7 +45,6 @@ LENGTH_TIER = ("lt", "mrm", "imm_k", "sm", "pfx_set", "pfx_clr")
 _ABOUT = {
     "imm_k": "32 size states x (lo, hi): nibble c = bytes of immediate class c",
     "rcp": "recipes: (mask, mul) pairs",
-    "cls": "class words",
     "rv": "validity records: (mask, value) pairs",
     "osz": "operand-size policies: 8 x 2 bits, log2 bytes",
     "d8": "disp8 tuples: log2 N for L'L 0, 1, 2 and broadcast, 3 bits each",
@@ -54,11 +55,18 @@ _ABOUT = {
     "lt": "length shapes, 256 per row",
     "mrm": "ModRM: index a16 << 5 | mod << 3 | rm",
     "rsh": "recipes: shift",
-    "vp": "validity classes: record for mod != 3, record for mod == 3",
     "sel": "selector bytes",
     "rix": "root block index",
     "root": "root entries",
     "row": "row words",
+    "aux": "per row: template, detail record",
+    "tpl": "operand slots",
+    "flg": "RFLAGS records: tested, modified, set, cleared, undefined",
+    "ty": "operand types",
+    "det": "detail records, 6 half-words each",
+    "imp": "implicit registers: general read, written, vector read, written",
+    "cct": "RFLAGS bits condition code c tests, index c >> 1",
+    "isa": "instruction sets, indexed like ty",
 }
 
 
@@ -105,9 +113,9 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
         " * Rows: %d (+ %d error rows = DZ__NROW %d).  Mnemonic ids: %d."
         % (s["rows"], T.defines["DZ__ROW_BIAS"][0], T.defines["DZ__NROW"][0],
            T.defines["DZ__NMNEM"][0] - 1),
-        " * Bytes: %d (length tier %d)."
-        % (sum(T.sizes.values()),
-           sum(T.sizes[n] for n in LENGTH_TIER)),
+        " * Bytes: %d, of which length tier %d, operands and detail %d."
+        % (sum(T.sizes.values()), sum(T.sizes[n] for n in LENGTH_TIER),
+           sum(T.sizes[n] for n in T.detail)),
         " *",
         " * lt[]     Shape byte per opcode.  Below 0x20: [3:0] immediate class,",
         " *          [4] has ModRM.  Else [7:5] category: 1 legacy prefix ([4:0]",
@@ -130,23 +138,44 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
         " * sel[]    t < 0x78: row = first row + t.  0x78..0x7F: error row t & 7.",
         " *          t >= 0x80: probe once more with shape DZ__NTOP + (t & 0x7F).",
         " * row[]    [10:0] mnemonic base id, [17:11] validity record i for",
-        " *          mod != 3, [24:18] for mod == 3, [63:32] class word (cls[]).",
+        " *          mod != 3, [24:18] for mod == 3, [63:32] class word.",
         " *          Rows 0..7 are error rows (id = DZ_ERR_*), all zero.",
-        " * cls[]    [0] condition-code fold, [4:1] operand-size policy,",
+        " * class    [0] condition-code fold, [4:1] operand-size policy,",
         " *          [7:5] EVEX kind, [13:8] disp8 tuple, [14] immediate is",
         " *          relative, [15] VSIB, [16] mod ignored, [17] rm ignored,",
-        " *          [18] is4, [31:19] validity class v.",
+        " *          [18] is4, [19] vector length ignored (VL reads as 128).",
         " * osz[]    Per operand-size policy: log2 of the operand size in bytes",
         " *          = (osz[policy] >> 2 * s) & 3, s = mode * 2 + operand-size",
         " *          prefix (+ 2 with W in 64-bit mode).",
         " * d8[]     Per disp8 tuple: log2 N = (d8[t] >> 3 * k) & 7, k = L'L, or",
         " *          3 when EVEX.b and DZ__D8_BCST; + 1 with W in 64-bit mode",
         " *          when DZ__D8_W.",
-        " * vp, rv   i = vp[2v + (mod == 3)] (inline in row[]);",
-        " *          d = (fw ^ rv[2i+1]) & rv[2i].",
+        " * rv[]     d = (fw ^ rv[2i+1]) & rv[2i], i = the row's validity record.",
         " *          d == 0: the row stands.  Else the error row is UD_FEATURE",
         " *          when d has only DZ__FW_FEAT_* bits, UD_MODE when only those",
         " *          and DZ__FW_MODE bits, UD_FILTER otherwise.",
+        " *",
+        " * Operands and detail (absent with DZ_NO_DETAIL or DZ_LEN_ONLY):",
+        " * aux[]    [12:0] first slot in tpl, [15:13] slots, [31:20] detail record.",
+        " *          [16] with EVEX.ND, [17] in the register form of ModRM: the",
+        " *          template is the one that ends where this one starts, one slot",
+        " *          longer.",
+        " * tpl[]    [3:0] source (DZ__SRC_*), [7:4] DZ_ACC_*, [17:8] type of the",
+        " *          memory form or the only form, [27:18] type of the register form",
+        " *          of ModRM.rm or of a vector index; or [22:18] number, [28] merges",
+        " *          under an opmask, [30:29] log2 of the registers in the group,",
+        " *          [31] the memory form only computes the address.",
+        " *          Immediates: number bit 0 = zero-extend; DZ__SRC_IMM2: byte offset",
+        " *          << 2 | bytes, 0 = imm[3:0].",
+        " * type     f << 7 | b: ty[b + ((key >> 2 * f) & 3)], key = DZ__KEY_*.",
+        " * ty[]     [7:0] bytes, [12:8] DZ_RC_*, 0 = memory, [15:13] the register",
+        " *          number is masked with 31 >> this.",
+        " * det[]    0: [7:0] flg record, [15:8] imp record.  1: [7:0] x87,",
+        " *          [11:8] DZ_CAT_*.  2: [5:0] DZ_MISC_*, DZ__DM_*, [13:9]",
+        " *          DZ__FV_*.  3: type f << 9 | b into isa[].  4, 5: pfx_ok of the",
+        " *          memory and of the register form, bit 15 DZ__OK_NOT16.",
+        " * flg[]    DZ__FV_REP: + 1 with F2 / F3.  DZ__FV_SHIFT: + 1 when the count",
+        " *          is 1, record 0 when it is 0.  DZ__FV_NF: record 0 with NF.",
         " *",
         " * Filter word fw (DZ__FW_* are bit numbers):",
         " *   all      [2:0] rm, [5:3] reg, 6 mod == 3, 7 prefix 67, [9:8] mode,",
@@ -159,11 +188,11 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
         " *            mod == 3); ext & DZ__FW_EXT_MASK: 18 X4, [26:24] aaa,",
         " *            27 V4, 28 b, [30:29] L'L, 31 z",
         " *",
-        " * Operand-size policies (cls [4:1]):",
+        " * Operand-size policies (class [4:1]):",
     ]
     for i, o in enumerate(cl.osz):
         c.append(" *   %2d  %s" % (i, " ".join(o) or "default"))
-    c.append(" * disp8 tuples (cls [13:8]): tuple/element bits")
+    c.append(" * disp8 tuples (class [13:8]): tuple/element bits")
     line = " *  "
     for i, t in enumerate(cl.d8):
         item = " %d %s" % (i, "+".join("%s/%d" % x for x in t) or "none")
@@ -172,7 +201,7 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
             line = " *  "
         line += item
     c.append(line)
-    c.append(" * EVEX kinds (cls [7:5]): 0 none, 1 AVX-512, 2 promoted VEX, "
+    c.append(" * EVEX kinds (class [7:5]): 0 none, 1 AVX-512, 2 promoted VEX, "
              "3 APX ND/NF/ZU,")
     c.append(" *   4 APX SCC + DFV, 5 PUSH2 / POP2")
     c.append(" */")
@@ -260,8 +289,57 @@ def _accessors(T: Tables) -> list[str]:
     lines += group(("DZ__T_D8(t, k)", "(((dz_u32)DZ__TAB.d8[t] >> ((k) * 3)) & 7)"),
                    ("DZ__T_D8_BCST(t)", "(((dz_u32)DZ__TAB.d8[t] >> 0x%x) & 1)" % bcst),
                    ("DZ__T_D8_W(t)", "(((dz_u32)DZ__TAB.d8[t] >> 0x%x) & 1)" % d8w))
+    lines += _detail_accessors(group)
     lines.append(ACCESS_END)
     return lines
+
+
+def _detail_accessors(group: Callable[..., list[str]]) -> list[str]:
+    """Accessors of the operand and detail tables (dz_opd.py)."""
+    ty, isa = dz_opd.TY_BITS, dz_opd.ISA_BITS
+
+    def field(name: str) -> str:
+        shift, width = dz_opd.SLOT[name]
+        return "(((s) >> 0x%x) & 0x%x)" % (shift, (1 << width) - 1)
+
+    def typed(array: str, bits: int) -> str:
+        return "((dz_u32)DZ__TAB.%s[((t) & 0x%x) + (((k) >> (((t) >> 0x%x) << 1)) & 3)])" % (
+            array, (1 << bits) - 1, bits)
+
+    out = ["#ifdef DZ__DETAIL",
+           "/*",
+           " * aux word a of row f: template start and slot count; 1 when the longer",
+           " * template applies (nd: EVEX.ND, rf: register form); detail word i",
+           " */"]
+    out += group(("DZ__T_AUX(f)", "(DZ__TAB.aux[f])"),
+                 ("DZ__T_AUX_AT(a)", "((a) & 0x1fff)"),
+                 ("DZ__T_AUX_N(a)", "(((a) >> 0xd) & 7)"),
+                 ("DZ__T_AUX_LONG(a, nd, rf)", "((((a) >> 0x10) & (nd)) | (((a) >> 0x11) & (rf)))"),
+                 ("DZ__T_DET(a, i)", "((dz_u32)DZ__TAB.det[((a) >> 0x14) * 6 + (i)])"))
+    out.append("/* slot i, and the fields of a slot word s */")
+    out += group(("DZ__T_SLOT(i)", "(DZ__TAB.tpl[i])"),
+                 *[("DZ__SL_%s(s)" % n, field(n)) for n in dz_opd.SLOT])
+    out.append("/* type t under operand key k: bytes | DZ_RC_* << 8 | number mask code << 13 */")
+    out += group(("DZ__T_TY(t, k)", typed("ty", ty)),
+                 ("DZ__T_ISA(t, k)", typed("isa", isa)))
+    out.append("/* record r, word i; RFLAGS bits condition code c tests */")
+    out += group(("DZ__T_IMP(r, i)", "((dz_u32)DZ__TAB.imp[((r) << 2) + (i)])"),
+                 ("DZ__T_FLG(r, i)", "(DZ__TAB.flg[(r) * 5 + (i)])"),
+                 ("DZ__T_CCT(c)", "((dz_u32)DZ__TAB.cct[(c) >> 1])"))
+    out.append("#endif /* DZ__DETAIL */")
+    return out
+
+
+def _order(T: Tables) -> tuple[list[str], int]:
+    """Members in struct order and how many of them are detail members.  The
+    detail members come first, as one block that ends on 8 bytes: it can be
+    compiled out, and what follows starts with the dz_u64 array."""
+    hot = sorted((n for n in T.arrays if n not in T.detail),
+                 key=lambda n: -_BYTES[T.arrays[n][0]])
+    block = sum(T.sizes[n] for n in T.detail)
+    if block % 8:
+        raise EmitError("the detail block is %d bytes" % block)
+    return list(T.detail) + hot, len(T.detail)
 
 
 def emit(T: Tables, meta: dict[str, Any]) -> str:
@@ -270,9 +348,12 @@ def emit(T: Tables, meta: dict[str, Any]) -> str:
     out += dz_ctext.defines([
         (name, "0x%08xu" % value if value > 0xFFFF else "0x%x" % value, note)
         for name, (value, note) in T.defines.items()])
-    out += ["", "struct dz__tabs {"]
-    order = sorted(T.arrays, key=lambda n: -_BYTES[T.arrays[n][0]])
-    for name in order:
+    order, ndetail = _order(T)
+    out += ["", "#if !defined(DZ_LEN_ONLY) && !defined(DZ_NO_DETAIL)", "#define DZ__DETAIL",
+            "#endif", "", "struct dz__tabs {", "#ifdef DZ__DETAIL"]
+    for i, name in enumerate(order):
+        if i == ndetail:
+            out.append("#endif")
         ctype, values = T.arrays[name]
         out.append("\t%s %s[0x%x];" % (ctype, name, len(values)))
     out += ["};", "",
@@ -286,7 +367,10 @@ def emit(T: Tables, meta: dict[str, Any]) -> str:
             "/* data only: the layout below is the generator's, not the formatter's */",
             "/* clang-format off */",
             "DZ_TABLE_ATTR static const struct dz__tabs dz__tab DZ__TAB_UNUSED = {"]
+    out.append("#ifdef DZ__DETAIL")
     for i, name in enumerate(order):
+        if i == ndetail:
+            out.append("#endif")
         ctype, values = T.arrays[name]
         lines = _array(name, ctype, values)
         if i + 1 < len(order):
@@ -366,8 +450,7 @@ def parse(text: str) -> tuple[dict[str, int], dict[str, list[int]]]:
 
 def sizes(T: Tables) -> tuple[list[tuple[str, int]], int, int]:
     """[(table, bytes)] in struct order, then the totals."""
-    order = sorted(T.arrays, key=lambda n: -_BYTES[T.arrays[n][0]])
-    out = [(n, T.sizes[n]) for n in order]
+    out = [(n, T.sizes[n]) for n in _order(T)[0]]
     length = sum(T.sizes[n] for n in LENGTH_TIER)
     return out, length, sum(T.sizes.values())
 

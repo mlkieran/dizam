@@ -1,0 +1,23 @@
+# flags.dzo - corrections to XED's FLAGS lines where they contradict the
+# Intel SDM.  Read by tools/dz_gen.py (overlay_flags) before the row model
+# is built.
+#
+#   CLASS name-action ...
+#
+# For every pattern of the class (and of its _LOCK twin) that has a FLAGS line, the written action of
+# each named flag is replaced (or added); "tst" items are kept.  Actions as in
+# XED: mod, 0, 1, u.  tests/ops_vectors.py restates these corrections.
+#
+# SDM Vol. 2B, SBB: "The OF, SF, ZF, AF, PF, and CF flags are set according
+# to the result."  XED has AF undefined.
+SBB af-mod
+# SDM Vol. 2A, BEXTR: ZF by the result; AF, SF and PF undefined; the other
+# flags are cleared.  XED has CF and OF undefined.
+BEXTR cf-0 of-0
+# SDM Vol. 2A, BLSI: CF is set when the source is not zero.  XED has it cleared.
+BLSI cf-mod
+# SDM Vol. 2C, VPTEST and VTESTPD/PS: OF, AF, PF and SF are cleared, as PTEST
+# does.  XED lists only ZF and CF for the VEX forms.
+VPTEST of-0 af-0 pf-0 sf-0
+VTESTPD of-0 af-0 pf-0 sf-0
+VTESTPS of-0 af-0 pf-0 sf-0

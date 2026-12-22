@@ -477,7 +477,7 @@ A register id is `class << 8 | number`: `DZ_R_RAX`, `DZ_R_EAX`, `DZ_R_AL`,
 `reg >> 8` is one of `DZ_RC_GPR8`, `DZ_RC_GPR8H`, `DZ_RC_GPR16`, `DZ_RC_GPR32`,
 `DZ_RC_GPR64`, `DZ_RC_SEG`, `DZ_RC_XMM`, `DZ_RC_YMM`, `DZ_RC_ZMM`, `DZ_RC_MM`,
 `DZ_RC_K`, `DZ_RC_ST`, `DZ_RC_TMM`, `DZ_RC_CR`, `DZ_RC_DR`, `DZ_RC_BND`,
-`DZ_RC_IP`. `dz_reg_name` (section 7) gives the text.
+`DZ_RC_IP`, `DZ_RC_BSR`. `dz_reg_name` (section 7) gives the text.
 
 `acc` bits: `DZ_ACC_R` read, `DZ_ACC_W` written, `DZ_ACC_RW` both.
 `DZ_ACC_CR` / `DZ_ACC_CW` mean conditionally read / written: the access may not
@@ -491,6 +491,29 @@ happen (a `cmovcc` destination, a masked store).
 | `DZ_OA_SEG` (bits 4:2) | segment override: 0 none, 1..6 = ES CS SS DS FS GS |
 | `DZ_OA_BCST` | EVEX embedded broadcast; `size` is then the element size |
 | `DZ_OA_A32` | address-size override |
+
+**What `size` means.** For a register it is the register's width. For memory it
+is the number of bytes accessed, and 0 where there is no fixed number: `lea`,
+tile memory, anything over 255 bytes. Immediates, relative and far operands
+give their encoded size.
+
+**What is listed.** The operands an assembler listing shows, with these cases
+worth knowing:
+
+- Implicit registers (`rax` in `mul`, the string registers in `movs`) are not
+  listed. `dz_detail` counts them. The accumulator in `add eax, imm` is listed.
+- `st0` is listed only in the two-register x87 forms.
+- The implicit `xmm0` of `pblendvb`, `blendvps`, `blendvpd` and `sha256rnds2`
+  is listed.
+- The fixed registers of the SVM and SNP instructions are not listed.
+- Hint NOPs list their r/m operand with no access bits, and `lea`'s memory
+  operand has none either, since nothing is accessed.
+- A far pointer is one operand. The `jmpabs` target is a `DZ_OP_IMM`.
+- An immediate is zero-extended where the instruction treats it as unsigned
+  (shift counts, predicates) and sign-extended otherwise.
+- Under an opmask, a merged destination register is read and conditionally
+  written, and a masked memory destination is conditionally written.
+- `vp2intersect` names the even register of the mask pair it writes.
 
 ### `dz_target`: where it points
 
@@ -535,9 +558,13 @@ struct dz_info {        /* 48 bytes */
   `DZ_FL_ZF` = bit 6, ...).
 - `misc` bits: `DZ_MISC_MEM_RD`, `DZ_MISC_MEM_WR`, `DZ_MISC_PUSH`,
   `DZ_MISC_POP`, `DZ_MISC_PRIV`, `DZ_MISC_SERIAL`.
-- `DZ_CAT_*` covers at least call, return, unconditional branch, conditional
-  branch, indirect branch, interrupt, system and other. The `DZ_ISA_*` list is
-  generated from XED's instruction-set names. Both lists are in the header.
+- `misc` counts the stack: `push` writes memory and `pop` reads it.
+- `cat` is one of `DZ_CAT_OTHER`, `DZ_CAT_CALL` (indirect calls included),
+  `DZ_CAT_RET`, `DZ_CAT_JMP`, `DZ_CAT_JCC`, `DZ_CAT_JMP_IND`, `DZ_CAT_INT`,
+  `DZ_CAT_SYSTEM`, `DZ_CAT_NOP`. The 304 `DZ_ISA_*` ids are generated from
+  XED's instruction-set names and listed in the header.
+- A shift by an immediate count of 0 reports no flag changes.
+- The old value of a `cmovcc` destination is not in `gpr_rd`.
 
 ```c
 struct dz_insn insn;

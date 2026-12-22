@@ -88,7 +88,7 @@ class TabDec:
         D = self.D
         self.lt, self.mrm, self.imm_k = A["lt"], A["mrm"], A["imm_k"]
         self.pfx_set, self.pfx_clr, self.sm = A["pfx_set"], A["pfx_clr"], A["sm"]
-        self.sel, self.cls, self.rv, self.vp = A["sel"], A["cls"], A["rv"], A["vp"]
+        self.sel, self.rv = A["sel"], A["rv"]
         self.rcp, self.rsh = A["rcp"], A["rsh"]
 
         def bits(table: Sequence[int], width: int, index: int) -> int:

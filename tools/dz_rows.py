@@ -718,6 +718,10 @@ def pattern_props(p: Pattern, slots: list[Slot]) -> dict[str, Any]:
     props["osz_nts"] = tuple(p["osz_nts"])
     props["evex_kind"] = evex_kind(p)
     props["tuple"] = (p["disp8_tuple"], p["disp8_esize_bits"])
+    # the vector length is ignored: no VL constraint, and embedded rounding
+    # does not force 512 bits (XED's FIX_ROUND_LEN128 on scalar forms)
+    props["lig"] = (p["space"] != "legacy" and p["vl"] is None
+                    and p["vl_fix_round"] in (None, 128))
     props["vsib"] = p["vsib"]
     props["need_sib"] = p["need_sib"]
     props["vvvv_1111"] = p["vvvv_1111"]

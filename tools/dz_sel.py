@@ -33,7 +33,8 @@ One 32-bit *filter word* ``fw`` is built per instruction (layout below).
                (byte & 7); 0x80..0xFF probe once more with shape
                DZ__NTOP + (byte & 0x7F).  At most two probes, no loop.
   row word     [10:0] mnemonic base id, [..:11] class.
-  class word   [18:0] decode attributes, [31:19] validity class.
+  class word   [19:0] decode attributes; the generator keeps the validity
+               class above them.
   validity     two record numbers per class, one for ModRM.mod != 3 and one
                for mod == 3; a record is a (mask, value) pair:
                d = (fw ^ value) & mask.  d == 0: the row stands.
@@ -82,6 +83,9 @@ import sys
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dz_opd  # noqa: E402
 
 State = dict[str, int]
 Cube = dict[str, frozenset[int]]
@@ -370,6 +374,7 @@ class Db:
     def __init__(self, data: dict[str, Any]) -> None:
         self.meta = data["meta"]
         self.ids = data["ids"]
+        self.isa = data["isa"]
         self.rows = [Row(j) for j in data["rows"]]
         self.doms: dict[str, dict[str, tuple[int, ...]]] = {}
         for space, doms in self.meta["variables"].items():
@@ -797,6 +802,7 @@ def sharing_report(db: Db) -> dict[str, Any]:
 M32 = 0xFFFFFFFF
 ROW_REC0 = 11          # row word: validity record for mod != 3
 ROW_REC1 = 18          # row word: validity record for mod == 3
+ATTR_MASK = 0xFFFFF    # class word: the decode attributes, without the validity class
 
 
 def _deposit(index: int, positions: Sequence[int]) -> int:
@@ -1417,8 +1423,8 @@ class Classes:
 
     FIELDS = (("cc", 0, 1), ("osz", 1, 4), ("evex", 5, 3), ("d8", 8, 6),
               ("rel", 14, 1), ("vsib", 15, 1), ("modign", 16, 1),
-              ("rmign", 17, 1), ("is4", 18, 1))
-    VAL_SHIFT = 19
+              ("rmign", 17, 1), ("is4", 18, 1), ("lig", 19, 1))
+    VAL_SHIFT = 20               # above it the validity class (not emitted)
     EVEX_KIND = {None: 0, "avx512": 1, "vex-promoted": 2, "apx": 3, "scc": 4}
 
     def __init__(self, db: Db, forms: list[Row]) -> None:
@@ -1447,7 +1453,8 @@ class Classes:
                 vsib=int(any(v is not None for v in _prop_values(props["vsib"]))),
                 modign=int(True in _prop_values(props["mod_ignored"])),
                 rmign=int(row.modrm and not rm_used and not rm_fixed),
-                is4=int("imm8_is4" in imms)))
+                is4=int("imm8_is4" in imms),
+                lig=int(self._ignores_length(row))))
         self.osz = sorted(osz)
         self.d8 = sorted(d8)
         if self.osz[0] != () or self.d8[0] != ():
@@ -1488,6 +1495,19 @@ class Classes:
             self.row_class.append(word_id[word])
         self.vp = [i for pair in self.vals for i in pair]
         self.rv = [v for rec in self.recs for v in rec]
+
+    @staticmethod
+    def _ignores_length(row: Row) -> bool:
+        """XED's data against the row itself: L'L is ignored exactly when no
+        cube, operand or property of the row depends on it."""
+        lig = _prop_values(row.j["props"]["lig"]) == [True]
+        used = any("ll" in c for c in row.all_cubes) or any(
+            "ll" in t.get("by", ()) for t in list(row.j["props"].values())
+            + [s[k] for s in row.j["slots"] for k in ("acc", "vis", "family", "desc")])
+        if row.space != "legacy" and lig == used:
+            raise BuildError("%s: vector length ignored (%s) but used (%s)" % (
+                row.label(), lig, used))
+        return lig
 
 
 # root
@@ -1580,6 +1600,8 @@ class Tables:
         self.logical_widths: dict[str, int]
         self.packing: list[tuple[str, int, int, int, int, str]]
         self.validity_direct: int
+        self.detail: tuple[str, ...]          # arrays of the detail tier
+        self.detail_stats: collections.OrderedDict[str, int]
         self.share: dict[str, Any]
         self.copies: int
         self.stats: collections.OrderedDict[str, int]
@@ -1717,14 +1739,14 @@ def build(db: Db, shapes: ShapeRows, log: Callable[[str], None] = lambda s: None
         w = classes.words[c]
         v = w >> Classes.VAL_SHIFT
         row_words.append(m | classes.vp[2 * v] << ROW_REC0
-                         | classes.vp[2 * v + 1] << ROW_REC1 | w << 32)
+                         | classes.vp[2 * v + 1] << ROW_REC1
+                         | (w & ATTR_MASK) << 32)
     shp_words = [r | off << rcp_bits for r, off in sel.shapes]
     sets, clrs = pfx_tables()
 
     A = T.arrays
     A["imm_k"] = ("dz_u32", imm_k_table())
     A["rcp"] = ("dz_u32", [v for m, mul, _ in sel.recipes for v in (m, mul)])
-    A["cls"] = ("dz_u32", classes.words)
     A["rv"] = ("dz_u32", classes.rv)
     A["osz"] = ("dz_u16", [osz_word(o) for o in classes.osz])
     A["d8"] = ("dz_u16", [d8_word(t) for t in classes.d8])
@@ -1738,7 +1760,6 @@ def build(db: Db, shapes: ShapeRows, log: Callable[[str], None] = lambda s: None
     A["lt"] = ("dz_u8", length.lt)
     A["mrm"] = ("dz_u8", mrm_table())
     A["rsh"] = ("dz_u8", [s for _, _, s in sel.recipes])
-    A["vp"] = ("dz_u8", classes.vp)
     A["sel"] = ("dz_u8", sel.sel)
     A["rix"] = ("dz_u16", rix)
     A["root"] = ("dz_u32", pool)
@@ -1785,16 +1806,13 @@ def build(db: Db, shapes: ShapeRows, log: Callable[[str], None] = lambda s: None
     D["DZ__ROW_REC0"] = (ROW_REC0, "row word: validity record, mod != 3")
     D["DZ__ROW_REC1"] = (ROW_REC1, "row word: validity record, mod == 3")
     D["DZ__ROW_CW"] = (32, "row word: class word = word >> 32")
-    D["DZ__NCLS"] = (len(classes.words), "classes")
     for name, shift, width in Classes.FIELDS:
         D["DZ__CL_" + name.upper()] = (shift, "class word: %d bit%s" % (
             width, "" if width == 1 else "s"))
-    D["DZ__CL_VAL"] = (Classes.VAL_SHIFT, "class word: validity class")
     D["DZ__NOSZ"] = (len(classes.osz), "operand-size policies (osz)")
     D["DZ__ND8"] = (len(classes.d8), "disp8 tuples (d8)")
     D["DZ__D8_W"] = (D8_W, "d8 word: one more doubling with W in 64-bit mode")
     D["DZ__D8_BCST"] = (D8_BCST, "d8 word: field 3 applies when EVEX.b is set")
-    D["DZ__NVAL"] = (len(classes.vals), "validity classes (2 bytes each in vp)")
     D["DZ__NREC"] = (len(classes.recs), "validity records (2 dz_u32 each in rv)")
     for b in _LEGACY:
         D["DZ__FW_" + b.name] = (b.pos, "fw bit")
@@ -1830,6 +1848,14 @@ def build(db: Db, shapes: ShapeRows, log: Callable[[str], None] = lambda s: None
              Classes.VAL_SHIFT + _bits(len(classes.vals))),
             ("sm", 64, 16), ("vp", len(classes.vp), _bits(len(classes.recs))))]
     T.validity_direct = len(classes.vals) * 16   # 2 inline records per class
+    words = [classes.words[c] for c in classes.row_class]
+    detail = dz_opd.build(forms, [w >> 5 & 7 for w in words], [w >> 19 & 1 for w in words],
+                          db.meta["widths"], db.isa, ROW_BIAS, osz_word)
+    A.update(detail.arrays)
+    D.update(detail.defines)
+    T.detail, T.detail_stats = tuple(detail.arrays), detail.stats
+    T.check("no row lists more than %d operands" % dz_opd.MAX_OPS, not detail.over,
+            ", ".join(detail.over))
     for name, (ctype, values) in A.items():
         T.sizes[name] = len(values) * _CTYPE_BYTES[ctype]
     log("tables")
@@ -1935,7 +1961,7 @@ def verify_cell(T: Tables, cell: Cell,
     for i, row in enumerate(rows):
         by_form[T.first[cell] + T.offs[cell][i]] = (i, row)
     feat, modeb = fw_masks(cell[0])
-    rv, cls, vp = T.arrays["rv"][1], T.arrays["cls"][1], T.arrays["vp"][1]
+    rv = T.arrays["rv"][1]
     for byte, q in cand.items():
         if byte >= SEL_ERR:
             got[byte & 7] |= q
@@ -2043,7 +2069,7 @@ def verify(T: Tables, log: Callable[[str], None] = lambda s: None) -> None:
         w = classes.words[classes.row_class[i]]
         v = w >> Classes.VAL_SHIFT
         return (db.ids.index(T.forms[i].j["mnemonic"]) | classes.vp[2 * v] << ROW_REC0
-                | classes.vp[2 * v + 1] << ROW_REC1 | w << 32)
+                | classes.vp[2 * v + 1] << ROW_REC1 | (w & ATTR_MASK) << 32)
 
     T.check("row words decode back: mnemonic, both validity records, class word",
             all(unpack_bits(A["row"][1], T.widths["row"], ROW_BIAS + i) == row_word(i)
@@ -2059,7 +2085,8 @@ def verify(T: Tables, log: Callable[[str], None] = lambda s: None) -> None:
             "%d legacy rows" % len(legacy))
     T.check("error rows have mnemonic 0 and the always-valid class", all(
         unpack_bits(A["row"][1], T.widths["row"], i) == 0 for i in range(ROW_BIAS))
-        and A["cls"][1][0] == 0 and A["vp"][1][:2] == [0, 0]
+        and classes.words[0] == 0 and classes.vp[:2] == [0, 0]
+        and A["aux"][1][:ROW_BIAS] == [0] * ROW_BIAS
         and A["rv"][1][:2] == [0, 0])
 
     # condition-code rows
@@ -2197,7 +2224,7 @@ def main(argv: list[str]) -> int:
         db, shapes = load(outdir)
         T = build(db, shapes, lambda s: print("  %-22s %6.1f s" % (
             s, time.perf_counter() - t0)))
-    except BuildError as e:
+    except (BuildError, dz_opd.OpdError) as e:
         print("dz_sel: build error: %s" % e, file=sys.stderr)
         return 1
     except OSError as e:

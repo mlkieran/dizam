@@ -1,5 +1,6 @@
 /*
- * dec_bench.c - timing of dz_len and dz_decode, optionally against HDE64.
+ * dec_bench.c - timing of dz_len, dz_decode, dz_ops and dz_detail, optionally
+ * of HDE64.
  *
  *   clang -O2 tests/dec_bench.c -o build/bench/dec_bench
  *   clang -O2 -DDEC_HDE -Ibuild/hde/v1.3.3 tests/dec_bench.c -o build/bench/dec_bench_hde
@@ -11,6 +12,10 @@
  * figure is the median of 5 timed runs after one warm-up run.  The thread is
  * pinned to logical CPU 2 (a P-core on the development machine) at high
  * priority.
+ *
+ * dz_ops and dz_detail are timed on instructions decoded beforehand, 1024 at
+ * a time (their struct dz_insn fits the L2 cache), so the figure is their own
+ * cost.  -DDEC_NO_OPS leaves them out, for a header without them.
  *
  * With -DDEC_HDE the file pulls in hde64.c from the include path and adds:
  * hde64_disasm over the same sweep (following its own lengths), and the
@@ -164,7 +169,7 @@ static size_t ncode, nrow, nrowb;
 static unsigned *row_off, *row_mode;
 static volatile unsigned long long sink;
 
-enum { K_LEN, K_DEC, K_HDE };
+enum { K_LEN, K_DEC, K_HDE, K_OPS, K_DETAIL };
 
 static unsigned long sweep(int k)
 {
@@ -199,6 +204,71 @@ static unsigned long sweep(int k)
 	sink += sum;
 	return cnt;
 }
+
+#ifndef DEC_NO_OPS
+#define BLOCK 1024
+static struct dz_insn block[BLOCK];
+
+static unsigned long long run_block(int k, unsigned n)
+{
+	struct dz_op op[DZ_MAX_OPS];
+	struct dz_info info;
+	unsigned long long sum = 0;
+	unsigned i;
+
+	for (i = 0; i < n; i++) {
+		if (k == K_OPS) {
+			sum += (unsigned)dz_ops(&block[i], op, DZ_MAX_OPS);
+			sum += op[0].reg;
+		} else {
+			dz_detail(&block[i], &info);
+			sum += info.gpr_rd ^ info.fl_mod;
+		}
+	}
+	return sum;
+}
+
+/* seconds spent in dz_ops or dz_detail over the sweep or the row encodings */
+static double timed_blocks(int k, int over_rows, unsigned long *count)
+{
+	double t = 0, t0;
+	size_t at = 0, end = over_rows ? nrow : ncode;
+	unsigned n;
+	int r;
+
+	*count = 0;
+	while (at < end) {
+		for (n = 0; n < BLOCK && at < end;) {
+			const unsigned char *p = over_rows ? rows + row_off[at] : code + at;
+			size_t avail = over_rows ? nrowb + PAD - row_off[at] : ncode + PAD - at;
+
+			r = dz_decode(&block[n], p, avail, over_rows ? row_mode[at] : DZ_64);
+			n += r > 0;
+			at += over_rows ? 1 : r > 0 ? (size_t)r : block[n].len ? block[n].len : 1;
+		}
+		sink += run_block(k, n); /* warm: the first pass is not timed */
+		t0 = now();
+		sink += run_block(k, n);
+		t += now() - t0;
+		*count += n;
+	}
+	return t;
+}
+
+static void time_blocks(int k, const char *name, int over_rows)
+{
+	double t[RUNS], m;
+	unsigned long cnt = 0;
+	int i;
+
+	for (i = 0; i < RUNS; i++)
+		t[i] = timed_blocks(k, over_rows, &cnt);
+	m = median(t);
+	printf("%-11s %-6s %9lu insns  %6.2f ns/insn  (min %.2f max %.2f)\n", name,
+	       over_rows ? "rows" : "sweep", cnt, m * 1e9 / cnt, t[0] * 1e9 / cnt,
+	       t[RUNS - 1] * 1e9 / cnt);
+}
+#endif
 
 static void row_pass(int k, int reps)
 {
@@ -347,9 +417,17 @@ int main(int argc, char **argv)
 #ifdef DEC_HDE
 	time_sweep(K_HDE, "hde64");
 #endif
+#ifndef DEC_NO_OPS
+	time_blocks(K_OPS, "dz_ops", 0);
+	time_blocks(K_DETAIL, "dz_detail", 0);
+#endif
 	if (nrow) {
 		time_rows(K_LEN, "dz_len");
 		time_rows(K_DEC, "dz_decode");
+#ifndef DEC_NO_OPS
+		time_blocks(K_OPS, "dz_ops", 1);
+		time_blocks(K_DETAIL, "dz_detail", 1);
+#endif
 	}
 #ifdef DEC_HDE
 	hde_agree();
