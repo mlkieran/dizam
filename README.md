@@ -1,24 +1,39 @@
 # dizam
 
-A single-header x86 / x86-64 instruction decoder **and** encoder for C and C++.
-No C runtime, no STL, no allocation, no `#include`.
-
-> **Status: decoder working, encoder not written.** `dz_len`, `dz_decode`,
-> `dz_ops`, `dz_detail`, `dz_target` and the text functions of section 7 are
-> implemented and tested. The encoder, the emitter and the relocation helpers
-> (sections 8 to 10, and the encoding half of 11) are declared in the header
-> but have no code yet: calling them fails at link time. Signatures may still
-> change before the first release. [PLAN.md](PLAN.md) has the design and the
-> measurements. Strict validation (`DZ_F_STRICT`), Knights Corner and the
-> `DZ_NO_VEX` / `DZ_NO_EVEX` / `DZ_NO_AMD` switches are accepted but do nothing
-> yet.
+A single-header x86 / x86-64 disassembler for C and C++. No C runtime, no
+allocation, no `#include`. It covers every instruction in Intel's own database,
+AVX-512, AVX10 and APX included, and never reads past the buffer you give it.
 
 ```c
 #define DZ_IMPLEMENTATION
 #include "dizam.h"
 
-int n = dz_len(ptr, avail, DZ_64);        /* 48 8B 44 24 08  ->  5 */
+struct dz_insn insn;
+char txt[DZ_FMT_MAX];
+
+if (dz_decode(&insn, ptr, avail, DZ_64) > 0)
+	dz_format(txt, sizeof(txt), &insn, addr, DZ_FMT_INTEL);
+/* 48 8B 44 24 08  ->  "mov rax, [rsp+0x8]" */
 ```
+
+| | |
+|---|---|
+| Speed, one core | 7.5 ns to find a length, 11 ns to identify an instruction, 18 ns to decode it fully |
+| Size | 42 to 98 KB in the finished program |
+| Memory | No heap, no writable globals, at most 256 bytes of stack per function |
+
+**Status.** The decoder and the text output are complete and tested. Before you
+rely on it, know that:
+
+- It has been built and tested with clang, gcc and clang-cl. It has not been
+  built with Microsoft's own compiler, in a Windows driver or in a Linux kernel
+  module, and big-endian builds compile but have never been run.
+- `DZ_F_STRICT`, `DZ_F_KNC`, `DZ_NO_VEX`, `DZ_NO_EVEX`, `DZ_NO_AMD` and most
+  `DZ_CFG_*` macros do nothing yet. Section 13 says which.
+- It can only disassemble. The header declares an encoder that is not written.
+- The API may still change before the first release.
+
+[PLAN.md](PLAN.md) has the design, the measurements and the open work.
 
 ## Contents
 
@@ -29,9 +44,9 @@ int n = dz_len(ptr, avail, DZ_64);        /* 48 8B 44 24 08  ->  5 */
 5. [Decoding](#5-decoding)
 6. [Operands and instruction detail](#6-operands-and-instruction-detail)
 7. [Formatting text](#7-formatting-text)
-8. [Encoding one instruction](#8-encoding-one-instruction)
-9. [The emitter: labels and jumps](#9-the-emitter-labels-and-jumps)
-10. [Relocating and patching code](#10-relocating-and-patching-code)
+8. [Mnemonic ids](#8-mnemonic-ids)
+9. [Not written yet: encoding](#9-not-written-yet-encoding)
+10. [Memory use](#10-memory-use)
 11. [AVX-512 and APX](#11-avx-512-and-apx)
 12. [Freestanding use](#12-freestanding-use)
 13. [Configuration macros](#13-configuration-macros)
@@ -50,23 +65,21 @@ int n = dz_len(ptr, avail, DZ_64);        /* 48 8B 44 24 08  ->  5 */
 |---|---|
 | **Length** | `dz_len()` returns the length of the instruction at a pointer. It has no output structure and writes nothing to caller memory. |
 | **Decode** | `dz_decode()` fills a 48-byte `struct dz_insn`: prefixes, opcode, ModRM/SIB, displacement, immediate, register numbers, operand/address size, mnemonic id. |
+| **Identify** | `dz_id()` says which instruction it is in little more than half the time of `dz_decode()`. `dz_fill()` completes the result when you want the rest. |
 | **Detail** | `dz_ops()` gives typed operands. `dz_detail()` gives registers read and written, flag effects, ISA set, privilege level. `dz_target()` gives branch targets and RIP-relative addresses. |
 | **Format** | `dz_format()` writes NASM-compatible Intel syntax into a caller buffer. |
-| **Encode** | `dz_enc()` assembles one instruction from a mnemonic and operands and picks the shortest form. |
-| **Emit** | `struct dz_asm` adds labels, forward jumps, alignment and branch shrinking over a caller buffer. |
-| **Relocate** | `dz_reloc()` copies whole instructions to a new address and fixes relative branches and RIP-relative operands. |
 
 Design constraints:
 
 - **One file.** `dizam.h`, stb style.
 - **Freestanding.** No libc call and no compiler helper call (`memset`, `memcpy`,
-  `__chkstk`, `_alldiv`, `_fltused`, the `/GS` cookie). Usable in kernel
+  `__chkstk`, `_alldiv`, `_fltused`, the `/GS` cookie). Meant for kernel
   drivers, UEFI, bare metal and position-independent blobs.
 - **Complete.** Every instruction in Intel XED `v2026.11.29`: legacy, x87, MMX,
   SSE through SSE4.2, VEX (AVX, AVX2, FMA, BMI), EVEX (all AVX-512, AVX10.1,
   AVX10.2), APX (REX2, extended EVEX, NDD, NF, CCMP, PUSH2), AMX, CET, VMX,
   SGX, TDX. AMD-only instructions (XOP, 3DNow!, SSE4a, FMA4, TBM, SVM) are
-  included by default and removable. "Every" means every pattern line of that
+  included. "Every" means every pattern line of that
   XED tag: the generator's coverage ledger maps each one to a table row or to
   a listed reason (compiled out by default, withdrawn). Nothing is dropped
   silently. This includes families not named here, such as TSX, Key Locker,
@@ -97,32 +110,25 @@ if (dz_decode(&insn, ptr, avail, DZ_64) > 0) {
 }
 ```
 
-**Encode one instruction**
+**Find every call in a buffer**
 
 ```c
-dz_u8 buf[DZ_MAX_LEN];
-int n = dz_enc(buf, sizeof(buf), DZ_64, DZ_MN_ADD, DZ_RAX, DZ_RCX);
-/* n = 3, buf = 48 01 C8 */
+for (off = 0; off < size; off += n) {
+	n = dz_id(&insn, code + off, size - off, DZ_64);
+	if (n > 0 && insn.mnem == DZ_MN_CALL) {
+		dz_fill(&insn);                  /* before dz_target */
+		if (insn.flags & DZ_IF_REL)
+			seen(dz_target(&insn, addr + off));
+	}
+	if (n <= 0)
+		n = insn.len ? insn.len : 1; /* unknown bytes: step over */
+}
 ```
 
-**Emit a small function with a label**
+**Check that it works on your compiler**
 
-```c
-struct dz_asm a;
-struct dz_label lbl[4];
-struct dz_fixup fix[4];
-dz_u8 code[64];
-int done, size;
-
-dz_asm_init(&a, DZ_64, code, sizeof(code));
-dz_asm_labels(&a, lbl, 4, fix, 4);
-done = dz_new_label(&a);
-dz_emit(&a, DZ_MN_TEST, DZ_EAX, DZ_EAX);     /* 85 C0             */
-dz_emit(&a, DZ_MN_JZ, dz_lbl(done));         /* 0F 84 02 00 00 00 */
-dz_emit(&a, DZ_MN_INC, DZ_EAX);              /* FF C0             */
-dz_bind(&a, done);
-dz_emit(&a, DZ_MN_RET);                      /* C3                */
-size = dz_asm_end(&a);                       /* 11, or the first error */
+```
+gcc -O2 -o dz_smoke dz_smoke.c && ./dz_smoke
 ```
 
 ## 3. Adding it to a project
@@ -160,14 +166,14 @@ Naming: public names start with `dz_` or `DZ_`. Anything starting with `dz__`
 or `DZ__` is private and may change.
 
 Limits: `DZ_MAX_LEN` (15) is the longest x86 instruction, and a buffer of that
-size is always enough for one encoded instruction. `DZ_MAX_OPS` is 5.
+size holds any instruction. `DZ_MAX_OPS` is 5.
 `DZ_FMT_MAX` is 192. `DZ_NAME_MAX` is 24.
 
 ## 4. Modes, flags and return codes
 
 ### Mode word
 
-Every decode and encode call takes a `mode`: one machine mode, optionally OR-ed
+Every decode call takes a `mode`: one machine mode, optionally OR-ed
 with behaviour flags.
 
 | Mode | Meaning |
@@ -179,24 +185,23 @@ with behaviour flags.
 | Flag | Effect |
 |---|---|
 | `DZ_F_AMD` | Model AMD where the vendors differ: `66` before a near branch in 64-bit mode gives a 16-bit displacement, and `0F FF` (UD0) has no ModRM byte (per AMD's manual; not yet cross-checked, see PLAN.md section 13). Default is Intel behaviour. |
-| `DZ_F_STRICT` | Reject everything real hardware would fault on (`#UD`): illegal `LOCK`, reserved VEX/EVEX bits, bad mask or broadcast use, forbidden prefixes. |
+| `DZ_F_STRICT` | **No effect yet.** Will reject everything real hardware would fault on (`#UD`): illegal `LOCK`, forbidden prefixes and the like. |
 | `DZ_F_LAX` | `dz_decode` returns the length even when no instruction matches, with `mnem = DZ_MN_INVALID`. Useful when only the length matters. |
-| `DZ_F_NO_APX` | Treat `D5` (REX2), EVEX map 4, the EVEX forms of promoted VEX instructions and the EVEX bits that select `r16`..`r31` as invalid. |
+| `DZ_F_NO_APX` | Treat `D5` (REX2), EVEX map 4 and the EVEX forms of promoted VEX instructions as invalid. The EVEX bits that select `r16`..`r31` are not rejected yet. |
 | `DZ_F_MPX` | Decode `0F 1A`/`0F 1B` as MPX `BNDxx` and `F2` as the `BND` prefix. Off by default. |
 | `DZ_F_NO_CET` | Decode the CET instructions as the hint NOPs they overlay. |
 | `DZ_F_NO_HINTS` | Decode all of `0F 0D` and `0F 18`..`0F 1F` as hint NOPs. |
 | `DZ_F_NO_ABM` | `F3 0F B8/BC/BD` are not `POPCNT`/`TZCNT`/`LZCNT`. |
 | `DZ_F_DOC_ONLY` | Reject undocumented opcodes and aliases (`82 /r`, `D6`, shift `/6`, `F6 /1`, `F7 /1`). |
-| `DZ_F_KNC` | Treat prefix `62` with `U = 0` as Xeon Phi MVEX. Needs `DZ_CFG_KNC`. |
-| `DZ_F_TRACK` | Emitter only: record every position-dependent field so `dz_asm_relax` can run. |
+| `DZ_F_KNC` | **No effect yet.** Will treat prefix `62` with `U = 0` as Xeon Phi MVEX. |
 
-The three validation levels:
+The validation levels:
 
 | Level | Accepts |
 |---|---|
 | `DZ_F_LAX` | Anything with a well-formed structure |
 | default | Anything that matches a known instruction form |
-| `DZ_F_STRICT` | Only what a CPU would execute without `#UD` |
+| `DZ_F_STRICT` | Same as the default for now |
 
 ### Return codes
 
@@ -206,14 +211,7 @@ failure. **Test with
 
 | Functions | Return |
 |---|---|
-| `dz_len`, `dz_decode`, `dz_enc`, `dz_enc_at`, `dz_enc_ops`, `dz_enc_form`, `dz_emit`, `dz_emit_ops`, `dz_emit_form`, `dz_reloc`, `dz_jmp_to` | a byte count above zero |
-| `dz_asm_end` | the total bytes emitted, which can be 0 |
-| `dz_db`, `dz_align`, `dz_nop` | the bytes written, which can be 0 |
-| `dz_asm_relax` | the bytes saved, which can be 0 |
-| `dz_bind`, `dz_selftest` | 0 |
-| `dz_retarget` | the instruction's length |
-| `dz_new_label` | a label id, 0 or above |
-| `dz_find_form` | a form id, always above zero |
+| `dz_len`, `dz_decode`, `dz_id` | a byte count above zero |
 | `dz_mnem_find` | a `DZ_MN_*` id, or `DZ_MN_INVALID` (0) when the name is unknown; never negative |
 | `dz_ops` | the instruction's operand count, even when `max_ops` is smaller |
 | `dz_format`, `dz_mnem_name`, `dz_reg_name` | the length the full text needs |
@@ -225,13 +223,8 @@ The error codes:
 | `DZ_E_TRUNC` | -1 | The buffer ended inside the instruction. Supply more bytes. |
 | `DZ_E_INVALID` | -2 | Not a valid instruction. `insn->err` says why. |
 | `DZ_E_LONG` | -3 | Longer than 15 bytes. |
-| `DZ_E_NOFORM` | -4 | No encoding matches this mnemonic and these operands. |
-| `DZ_E_RANGE` | -5 | An immediate, displacement or branch distance does not fit. |
-| `DZ_E_OPERAND` | -6 | Illegal operand combination. |
-| `DZ_E_BUF` | -7 | Output buffer too small. |
-| `DZ_E_LABEL` | -8 | Label table full, bad label id, or a label never bound. |
-| `DZ_E_FIXUP` | -9 | Fixup table full or not supplied. |
-| `DZ_E_ARG` | -10 | Bad argument. |
+
+Codes from -4 down belong to the encoder, which is not written.
 
 `DZ_E_TRUNC` and `DZ_E_INVALID` are different on purpose. A lone `C4` at the
 end of a buffer is truncated, not invalid: any result that depends on a byte
@@ -357,7 +350,7 @@ struct dz_insn {
 	dz_u8  imm_sz;     /* total immediate bytes, 0..8                       */
 	dz_u8  enc;        /* encoding space << 4 | opcode map                  */
 	dz_u16 mnem;       /* DZ_MN_*                                           */
-	dz_u16 form;       /* encoding form id (see section 8)                  */
+	dz_u16 form;       /* id of the exact encoding form                     */
 	dz_u8  opcode;     /* opcode byte                                       */
 	dz_u8  modrm;      /* raw ModRM                                         */
 	dz_u8  sib;        /* raw SIB                                           */
@@ -464,7 +457,6 @@ compared with them. `DZ_ERR_NONE` (0) means success.
 int    dz_ops(const struct dz_insn *insn, struct dz_op *ops, dz_u32 max_ops);
 void   dz_detail(const struct dz_insn *insn, struct dz_info *info);
 dz_u64 dz_target(const struct dz_insn *insn, dz_u64 addr);
-dz_u32 dz_mods(const struct dz_insn *insn);     /* described in section 8 */
 ```
 
 These work from the decoded `struct dz_insn` alone. The original code bytes are
@@ -663,117 +655,14 @@ vaddpd zmm1, zmm2, zmm3, {rn-sae}
 
 The formatter uses no `printf`, no varargs and no division.
 
-## 8. Encoding one instruction
-
-```c
-int dz_enc(void *dst, dz_usize cap, dz_u32 mode, mnemonic, operands...);
-int dz_enc_at(void *dst, dz_usize cap, dz_u32 mode, dz_u64 addr, mnemonic, operands...);
-```
-
-`dz_enc` is a macro taking a mnemonic and zero to five operands. It writes
-exactly the returned number of bytes into `dst` and nothing beyond them. The
-shortest valid encoding is chosen.
-
-```c
-dz_u8 b[DZ_MAX_LEN];
-int n;
-
-n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_ADD, DZ_RAX, DZ_RCX);
-/* 48 01 C8 */
-n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_ADD, DZ_RAX, dz_imm(1));
-/* 48 83 C0 01 */
-n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_MOV, DZ_RAX, dz_ptr(8, DZ_RSP, 8));
-/* 48 8B 44 24 08 */
-n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_XADD | DZ_LOCK, dz_ptr(8, DZ_RDI, 0), DZ_RCX);
-/* F0 48 0F C1 0F */
-n = dz_enc(b, sizeof(b), DZ_64, DZ_MN_RET);
-/* C3 */
-```
-
-`dz_enc_at` additionally takes the address the instruction will run at, which
-is needed for branches and RIP-relative operands that name an absolute target:
-
-```c
-n = dz_enc_at(b, sizeof(b), DZ_64, 0x1000, DZ_MN_JMP, dz_to(0x1000));
-/* EB FE */
-n = dz_enc_at(b, sizeof(b), DZ_64, 0x1000, DZ_MN_JMP | DZ_LONG, dz_to(0x1000));
-/* E9 FB FF FF FF */
-n = dz_enc_at(b, sizeof(b), DZ_64, 0x1000, DZ_MN_MOV, DZ_RAX, dz_mem_rip(8, 0x1017));
-/* 48 8B 05 10 00 00 00 */
-```
-
-### Operands
-
-| Constructor | Meaning |
-|---|---|
-| `DZ_RAX`, `DZ_EAX`, `DZ_AL`, `DZ_XMM0`, `DZ_ZMM31`, `DZ_K1`, `DZ_R16`, ... | A register. Same spelling as the `DZ_R_*` id without `_R_`. |
-| `DZ_NONE` | No register (a missing base or index) |
-| `dz_reg(id)` | A register from a `DZ_R_*` id held in a variable |
-| `dz_imm(v)` | An immediate |
-| `dz_ptr(size, base, disp)` | Memory `[base + disp]`, `size` bytes wide |
-| `dz_mem(size, base, index, scale, disp)` | Memory `[base + index*scale + disp]`. `scale` is 1, 2, 4 or 8. |
-| `dz_mem_rip(size, addr)` | RIP-relative memory naming an absolute address |
-| `dz_to(addr)` | A branch target address |
-| `dz_far(sel, off)` | A far pointer |
-| `dz_seg(mem, seg)` | Add a segment override: `dz_seg(dz_ptr(8, DZ_RAX, 0), DZ_GS)` |
-| `dz_bcst(mem)` | EVEX embedded broadcast; the memory size is the element size |
-| `dz_a32(mem)` | Address-size override |
-| `dz_lbl(label)`, `dz_mem_lbl(size, label)` | A label as branch target or RIP-relative memory. Emitter only. |
-
-```c
-struct dz_op dz_reg(dz_u32 id);                   /* id is a DZ_R_* value */
-struct dz_op dz_imm(dz_i64 v);
-struct dz_op dz_ptr(dz_u32 size, struct dz_op base, dz_i32 disp);
-struct dz_op dz_mem(dz_u32 size, struct dz_op base, struct dz_op index,
-                    dz_u32 scale, dz_i32 disp);
-struct dz_op dz_mem_rip(dz_u32 size, dz_u64 addr);
-struct dz_op dz_to(dz_u64 addr);
-struct dz_op dz_far(dz_u32 sel, dz_u32 off);
-struct dz_op dz_seg(struct dz_op mem, struct dz_op seg);
-struct dz_op dz_bcst(struct dz_op mem);
-struct dz_op dz_a32(struct dz_op mem);
-struct dz_op dz_lbl(int label);
-struct dz_op dz_mem_lbl(dz_u32 size, int label);
-```
-
-Every constructor yields a `struct dz_op` by value, so operands can be stored
-in variables and arrays and passed to `dz_enc_ops`. `DZ_RAX` is shorthand for
-`dz_reg(DZ_R_RAX)` and `DZ_NONE` for `dz_reg(DZ_R_NONE)`. `base`, `index` and
-`seg` take operands, not `DZ_R_*` ids: for a register held in a variable write
-`dz_ptr(8, dz_reg(id), 0)`.
-
-**Memory size** is in bytes: 1, 2, 4, 6, 8, 10, 16, 32, 64, or 0 for an
-operand with no selectable size (`lea`, `lgdt`, `fxsave`, ...). It decides the
-operand size when no register does. Far-pointer memory (`jmp` / `call` far,
-`lss`, `lfs`, `lgs`) is 4 (m16:16), 6 (m16:32) or 10 (m16:64). Passing size 0
-with an immediate (`add [rax], 1` with no width) is `DZ_E_OPERAND`, never a
-guess.
-
-**Operand size** comes from the operands: `DZ_EAX` gives a 32-bit `add`,
-`DZ_RAX` a 64-bit one.
-
-**Immediates.** `dz_imm(v)` takes a 64-bit value. For an operand of width
-w < 64 it is accepted when it fits in w bits as either a signed or an unsigned
-number, and is then treated as its w-bit pattern: `dz_imm(-1)` and
-`dz_imm(0xFFFFFFFF)` name the same 32-bit value, and `add eax, 0xFFFFFFFF` is
-`83 C0 FF`. For a 64-bit operand with a 32-bit immediate field it must fit as
-a signed 32-bit value (`and rax, 0xFFFFFFFF` is `DZ_E_RANGE`); only
-`mov r64, imm` takes any 64-bit value. Branch distances and displacements are
-always signed.
-
-**RIP-relative memory in a `struct dz_op`** is a `DZ_OP_MEM` with base
-`DZ_R_RIP` and `val` = the address it names; the encoder computes the
-displacement from `addr`. This is the same convention `dz_ops` reports, so a
-decoded operand list can be passed straight back.
-
-### Mnemonics
+## 8. Mnemonic ids
 
 `DZ_MN_*` ids are Intel XED's instruction-class names with three adjustments:
 
 1. `_NEAR` is dropped: `DZ_MN_RET`, `DZ_MN_CALL`. The far forms keep XED's
    suffix: `DZ_MN_RET_FAR`, `DZ_MN_CALL_FAR`, `DZ_MN_JMP_FAR`.
 2. XED's `*_LOCK` and `REP_*` / `REPE_*` / `REPNE_*` classes have no id of
-   their own: use the base mnemonic with `DZ_LOCK`, `DZ_REP` or `DZ_REPNE`.
+   their own: the base mnemonic is used, and the prefix is in `insn.pfx`.
 3. Where XED adds a suffix to separate two instructions that share one
    assembler spelling, the suffix is kept: `DZ_MN_MOVSD` is the string move and
    `DZ_MN_MOVSD_XMM` the SSE2 one (likewise `DZ_MN_CMPSD` /
@@ -795,375 +684,27 @@ returns the `DZ_MN_*` id for a mnemonic's text, or `DZ_MN_INVALID` (0) if
 unknown. When two ids print the same text it returns the lower id. The name must be in
 lower case.
 
-### Modifiers
+## 9. Not written yet: encoding
 
-OR these into the mnemonic argument:
+`dizam.h` also declares an encoder (`dz_enc`), an emitter with labels
+(`struct dz_asm`) and helpers that move or patch code (`dz_reloc`, `dz_jmp_to`,
+`dz_retarget`). None of them has an implementation: a program that calls one
+does not link. The intended API is in PLAN.md, appendix A.
 
-| Modifier | Effect |
+## 10. Memory use
+
+| | |
 |---|---|
-| `DZ_LOCK` | `LOCK` prefix |
-| `DZ_REP` | `F3`: `REP`, `REPE`, `XRELEASE` |
-| `DZ_REPNE` | `F2`: `REPNE`, `XACQUIRE`, `BND` |
-| `DZ_NOTRACK` | CET `notrack` prefix (`3E`) on an indirect `jmp` / `call` |
-| `DZ_HINT_T`, `DZ_HINT_NT` | Branch-hint prefixes `3E` (taken) / `2E` (not taken) on `jcc` |
-| `DZ_SHORT` | Force the short form: rel8, disp8, imm8 |
-| `DZ_LONG` | Force the long form: rel32, disp32, full immediate |
-| `DZ_VEX3` | Keep the 3-byte VEX prefix |
-| `DZ_EVEX` | Force EVEX where VEX or REX2 would also work |
-| `DZ_MASK(k)` | AVX-512 opmask `{k1}`..`{k7}` |
-| `DZ_ZERO` | AVX-512 zeroing `{z}` |
-| `DZ_SAE` | Suppress all exceptions `{sae}` |
-| `DZ_ER_RN`, `DZ_ER_RD`, `DZ_ER_RU`, `DZ_ER_RZ` | Embedded rounding |
-| `DZ_NF` | APX no-flags |
-| `DZ_ZU` | APX zero-upper (`SETcc`, `IMUL` with immediate) |
-| `DZ_DFV(v)` | APX `CCMP`/`CTEST` default flags: OF = 8, SF = 4, ZF = 2, CF = 1 |
-
-`DZ_LONG` matters when an instruction will be patched later: it keeps the
-length fixed regardless of the value.
-
-### How the shortest form is chosen
-
-- Sign-extended 8-bit immediates over full-width ones (`83 /0 ib` over `81 /0 id`).
-- Short accumulator and opcode-embedded-register forms where they exist.
-- `rel8` over `rel32` when the target is in range.
-- 8-bit displacements, including EVEX compressed `disp8*N`.
-- 2-byte VEX over 3-byte VEX; VEX over EVEX when no EVEX-only feature is used.
-- For APX registers `r16`..`r31`: REX2 when that is enough, EVEX otherwise.
-- `mov r64, imm` uses the 5-byte zero-extending form, then the 7-byte
-  sign-extending form, then the 10-byte form.
-
-When two forms are equally short, the `r/m, reg` opcode is used
-(`add rax, rcx` is `48 01 C8`, not `48 03 C1`).
-
-Rejected with `DZ_E_OPERAND`: `AH`/`CH`/`DH`/`BH` together with a REX prefix,
-`RSP` as an index register, and memory of unknown size with an immediate.
-
-### Exact forms
-
-Each encoding of each instruction has a form id (the sixteen condition-code
-variants of one instruction, such as `jz` / `jnz`, share one). `dz_decode`
-reports it in `insn->form`, and the encoder can be driven by it directly, with
-no searching:
-
-```c
-int dz_enc_ops(void *dst, dz_usize cap, dz_u32 mode, dz_u64 addr, dz_u32 mn,
-               const struct dz_op *ops, dz_u32 nops);
-int dz_find_form(dz_u32 mode, dz_u32 mn, const struct dz_op *ops, dz_u32 nops);
-int dz_enc_form(void *dst, dz_usize cap, dz_u32 mode, dz_u64 addr, dz_u32 form,
-                dz_u32 mn, const struct dz_op *ops, dz_u32 nops);
-dz_u32 dz_mods(const struct dz_insn *insn);
-```
-
-- `dz_enc_ops` is the function behind the `dz_enc` macro, taking an operand
-  array. `mn` is the mnemonic OR-ed with modifiers.
-- `dz_find_form` resolves a mnemonic and operand list to a form id once. A code
-  generator can cache the id and call `dz_enc_form` in its hot loop. It returns
-  `DZ_E_NOFORM` or `DZ_E_OPERAND` on failure.
-- `dz_enc_form` encodes exactly that form. `mn` is the same word `dz_enc`
-  takes. A form shared by the sixteen condition codes takes the condition from
-  it. A mnemonic that does not belong to the form is `DZ_E_ARG`.
-- `dz_mods` returns `insn->mnem` OR-ed with the modifier bits of a decoded
-  instruction (lock, rep, notrack and branch hints, mask, zeroing, rounding,
-  NF, ...): the mnemonic word the encoder takes.
-
-Re-encoding a decoded instruction:
-
-```c
-struct dz_insn insn;
-struct dz_op op[DZ_MAX_OPS];
-dz_u8 out[DZ_MAX_LEN];
-int nops, n;
-
-dz_decode(&insn, src, avail, DZ_64);
-nops = dz_ops(&insn, op, DZ_MAX_OPS);
-n = dz_enc_form(out, sizeof(out), DZ_64, 0, insn.form, dz_mods(&insn), op, nops);
-```
-
-### NOP fill
-
-```c
-int dz_nop(void *dst, dz_usize n, dz_u32 mode);
-```
-
-Fills `n` bytes with the recommended multi-byte NOPs (up to 9 bytes each).
-Returns `n`; `n` = 0 is allowed, writes nothing and returns 0.
-
-## 9. The emitter: labels and jumps
-
-`struct dz_asm` writes a sequence of instructions into a caller buffer and
-resolves labels. All storage belongs to the caller.
-
-```c
-void   dz_asm_init(struct dz_asm *a, dz_u32 mode, void *buf, dz_u32 cap);
-void   dz_asm_labels(struct dz_asm *a, struct dz_label *lbl, dz_u32 nlbl,
-                     struct dz_fixup *fix, dz_u32 nfix);
-void   dz_asm_org(struct dz_asm *a, dz_u64 addr);
-int    dz_new_label(struct dz_asm *a);
-int    dz_bind(struct dz_asm *a, int label);
-int    dz_emit(struct dz_asm *a, mnemonic, operands...);
-int    dz_emit_ops(struct dz_asm *a, dz_u32 mn, const struct dz_op *ops, dz_u32 nops);
-int    dz_emit_form(struct dz_asm *a, dz_u32 form, dz_u32 mn,
-                    const struct dz_op *ops, dz_u32 nops);
-int    dz_align(struct dz_asm *a, dz_u32 align);
-int    dz_db(struct dz_asm *a, const void *data, dz_u32 n);
-dz_u32 dz_asm_pos(const struct dz_asm *a);
-dz_i64 dz_label_off(const struct dz_asm *a, int label);
-int    dz_asm_relax(struct dz_asm *a);
-int    dz_asm_end(struct dz_asm *a);
-```
-
-| Function | Purpose |
-|---|---|
-| `dz_asm_init` | Start emitting into `buf`. The emitter addresses at most 4 GB, so `cap` and offsets are `dz_u32`. |
-| `dz_asm_labels` | Supply label and fixup storage (8 bytes per entry each). Optional if no labels are used. `nlbl` and `nfix` are at most 65,535; a larger value sets the sticky error `DZ_E_ARG`. |
-| `dz_asm_org` | Set the address the first byte will run at. Needed for `dz_to` and `dz_mem_rip`. Default 0. |
-| `dz_new_label` | Create a label; returns its id. |
-| `dz_bind` | Place a label at the current position. Returns 0. |
-| `dz_emit` | Encode one instruction. Same arguments as `dz_enc` after the mode. Returns the bytes appended. |
-| `dz_emit_ops` | The function behind the `dz_emit` macro, taking an operand array. |
-| `dz_emit_form` | Emit one exact form (see section 8). |
-| `dz_align` | Pad with NOPs until the address (the `dz_asm_org` address plus the offset) is a multiple of `align` bytes. `align` must be a power of two, else `DZ_E_ARG`. |
-| `dz_db` | Append raw bytes. |
-| `dz_asm_pos` | Bytes emitted so far. |
-| `dz_label_off` | Offset of a bound label from `buf`; `DZ_E_LABEL` if unbound or invalid. Offsets change when `dz_asm_relax` runs. |
-| `dz_asm_relax` | Shrink branches that turned out to be in rel8 range. Needs `DZ_F_TRACK`. Returns the bytes saved. |
-| `dz_asm_end` | Finish. Returns the total size, or the first error. |
-
-```c
-struct dz_asm {             /* 64 bytes on 64-bit hosts */
-	dz_u8  *buf;            /* output buffer                              */
-	struct dz_label *lbl;   /* label table, or null                       */
-	struct dz_fixup *fix;   /* fixup table, or null                       */
-	dz_u64 org;             /* address of buf[0]                          */
-	dz_u32 cap;             /* size of buf                                */
-	dz_u32 pos;             /* bytes emitted so far                       */
-	dz_u32 mode;            /* DZ_16/32/64 | DZ_F_*                       */
-	dz_i32 err;             /* 0, or the first DZ_E_* error (sticky)      */
-	dz_u32 err_pos;         /* value of pos when err was set              */
-	dz_u16 nlbl, nfix;      /* table capacities                           */
-	dz_u16 lbl_used;        /* labels handed out                          */
-	dz_u16 fix_free;        /* head of the free fixup list                */
-	dz_u32 rsvd;
-};
-```
-
-Callers may read `pos`, `err` and `err_pos`. Everything else, and the contents
-of `struct dz_label` and `struct dz_fixup`, is private to the emitter.
-
-**The emitter owns its whole buffer.** Everything from the current position to
-`buf + cap` is scratch space. For speed `dz_emit` may overwrite up to 23 bytes
-beyond the instruction it writes, but never past `buf + cap` and never bytes
-already emitted. Do not let `cap` cover bytes that must be preserved. To write
-an instruction over existing code without touching its neighbours, use
-`dz_enc_at`, which writes only the bytes it returns.
-
-Label references are rel8, rel32 and RIP-relative only. Emitting a label's
-address as data (jump tables, pointer tables) is an open decision in PLAN.md.
-
-### Errors are sticky
-
-After the first failure every later call is a no-op that returns the same
-error, so a sequence can be emitted without checking each call:
-
-```c
-dz_emit(&a, ...);
-dz_emit(&a, ...);
-n = dz_asm_end(&a);
-if (n < 0)
-	report(n, a.err_pos);     /* err_pos = offset where it went wrong */
-```
-
-`dz_asm_end` also fails with `DZ_E_LABEL` if a label was used but never bound.
-
-### Jump sizes
-
-- A jump to a label that is **already bound** (a backward jump) gets the
-  shortest form automatically.
-- A jump to a label **not yet bound** (a forward jump) gets a 32-bit
-  displacement, because the distance is unknown.
-- `DZ_SHORT` forces an 8-bit displacement on a forward jump. If the label turns
-  out to be out of range, `dz_bind` fails with `DZ_E_RANGE`.
-
-```c
-int top = dz_new_label(&a);
-
-dz_bind(&a, top);
-dz_emit(&a, DZ_MN_DEC, DZ_ECX);              /* FF C9 */
-dz_emit(&a, DZ_MN_JNZ, dz_lbl(top));         /* 75 FC */
-dz_emit(&a, DZ_MN_RET);                      /* C3    */
-```
-
-The quick-start example with `DZ_MN_JZ | DZ_SHORT` becomes
-`85 C0 74 02 FF C0 C3`, 7 bytes instead of 11.
-
-### Fixup storage
-
-A fixup slot is used while a forward reference is waiting for its label, and
-is recycled when the label is bound. `nfix` only needs to cover the forward
-references open at the same time, not the total.
-
-With `DZ_F_TRACK` every position-dependent field keeps its slot for the life
-of the emitter, so `nfix` must cover all of them. Fixups are chained with
-16-bit indices, which caps one emitter at 65,535 tracked branches, RIP-relative
-references and alignment points; the next one fails with `DZ_E_FIXUP`.
-
-### Shrinking branches
-
-```c
-dz_asm_init(&a, DZ_64 | DZ_F_TRACK, code, sizeof(code));
-...
-dz_asm_relax(&a);
-n = dz_asm_end(&a);
-```
-
-`dz_asm_relax` converts forward `rel32` branches to `rel8` where they fit and
-compacts the buffer in place. It only ever shrinks code. Without `DZ_F_TRACK`
-it returns `DZ_E_ARG`.
-
-Alignment is kept: under `DZ_F_TRACK` each `dz_align` uses one fixup slot and
-its padding is recomputed. A branch that jumps across an alignment point is
-made `rel8` only if it fits with `align - 1` bytes to spare.
-
-### RIP-relative data
-
-```c
-int tbl = dz_new_label(&a);
-
-dz_emit(&a, DZ_MN_LEA, DZ_RAX, dz_mem_lbl(0, tbl));
-dz_emit(&a, DZ_MN_RET);
-dz_align(&a, 8);
-dz_bind(&a, tbl);
-dz_db(&a, data, sizeof(data));
-```
-
-## 10. Relocating and patching code
-
-For detours, trampolines and binary instrumentation, where existing
-instructions must be moved and still behave the same.
-
-```c
-int dz_reloc(void *dst, dz_usize cap, dz_u64 dst_addr,
-             const void *src, dz_usize avail, dz_u64 src_addr,
-             dz_u32 mode, dz_u32 min_bytes, dz_u32 *src_used);
-int dz_jmp_to(void *dst, dz_usize cap, dz_u32 mode, dz_u64 addr, dz_u64 target);
-int dz_retarget(void *code, dz_usize avail, dz_u32 mode, dz_u64 addr, dz_u64 target);
-```
-
-**`dz_reloc`** copies whole instructions from `src` until at least `min_bytes`
-source bytes are covered, rewriting each so it works at `dst_addr`. It returns
-the number of bytes written and stores the number of source bytes consumed in
-`*src_used`.
-
-| Source instruction | Rewritten as |
-|---|---|
-| `jmp`/`call`/`jcc` rel32 | Same instruction, new displacement |
-| `jmp`/`jcc` rel8 | Widened to rel32 |
-| `loop`, `loope`, `loopne`, `jrcxz` | The same test jumping over a short `jmp`, then `jmp rel32`. A `67` prefix is kept on the test. |
-| RIP-relative memory operand | Same instruction, new displacement |
-| `xbegin` | Same instruction, new displacement; `DZ_E_RANGE` if the abort target is out of range |
-| Branch target more than 2 GB away (64-bit) | `jmp`/`call` through an inline 8-byte address |
-| RIP-relative data more than 2 GB away | Fails with `DZ_E_RANGE` |
-| `jmp`/`jcc` with a 16-bit operand size outside 16-bit mode (`66` prefix) | rel32 to the 16-bit-truncated target |
-| `call` with a 16-bit operand size outside 16-bit mode | Fails with `DZ_E_RANGE`: the 2-byte return address cannot hold the new location |
-| `jmpabs`, far `jmp`/`call`, everything without a relative operand | Copied unchanged |
-
-In `DZ_16` the near displacement is 16 bits: rel8 branches are widened to
-rel16 and the `loop` sequence uses `jmp rel16`.
-
-- The output can be longer than the input. `cap` should allow for 19 bytes per
-  relocated branch (14 for a far `jmp`, 16 for a far `jcc` or `call`, 18 for a
-  far `loop`/`jrcxz`, 19 when that one carries a `67` prefix). Every other instruction keeps its length.
-- If a source instruction does not decode, `dz_reloc` returns that error and
-  `*src_used` holds the bytes consumed before it.
-- A branch whose target lies inside the copied range is pointed at the copy.
-- `dz_reloc` does not stop at `ret` or `jmp`. If the function is shorter than
-  `min_bytes` it copies what follows, so check the function size first.
-
-**`dz_jmp_to`** writes the shortest jump from `addr` to `target`: 2 bytes
-(rel8), 5 bytes (rel32), or 14 bytes (`jmp [rip+0]` followed by the 8-byte
-address) in 64-bit mode when the target is out of rel32 range.
-
-**`dz_retarget`** rewrites the branch displacement or RIP-relative
-displacement of the instruction at `code` in place so it points at `target`.
-It never changes the instruction's length. It returns that length, or
-`DZ_E_RANGE` if the new target does not fit.
-
-### Example: build a trampoline
-
-```c
-/* Moves the first instructions of fn (at least 5 bytes) to tramp, appends a
- * jump back, then overwrites the start of fn with a jump to hook_addr.
- * fn_avail is the number of readable bytes at fn.  Returns the trampoline
- * size, or a negative error. */
-int make_tramp(dz_u8 *fn, dz_usize fn_avail, dz_u8 *tramp, dz_usize tramp_cap,
-               dz_u64 hook_addr)
-{
-	dz_u64 fn_addr = (dz_u64)(dz_usize)fn;
-	dz_u64 tr_addr = (dz_u64)(dz_usize)tramp;
-	dz_u32 used;
-	int n, m, k;
-
-	n = dz_reloc(tramp, tramp_cap, tr_addr, fn, fn_avail, fn_addr, DZ_64, 5, &used);
-	if (n < 0)
-		return n;
-	m = dz_jmp_to(tramp + n, tramp_cap - n, DZ_64, tr_addr + n, fn_addr + used);
-	if (m < 0)
-		return m;
-	k = dz_enc_at(fn, used, DZ_64, fn_addr, DZ_MN_JMP | DZ_LONG, dz_to(hook_addr));
-	if (k < 0)
-		return k;                    /* DZ_E_RANGE: more than 2 GB away */
-	dz_nop(fn + k, used - k, DZ_64);
-	return n + m;
-}
-```
-
-dizam only produces the bytes. Making the target memory writable, stopping
-other threads from running the code while it changes, and flushing the
-instruction cache are the caller's job.
+| Heap | None |
+| Writable globals | None |
+| Stack | At most 256 bytes in any one function, no recursion |
+| Your side | 48 bytes per `struct dz_insn`; 80 for five operands; 48 for `struct dz_info`; up to 192 for text |
+| Read-only data and code | 42 to 98 KB in the program, by configuration (section 16) |
 
 ## 11. AVX-512 and APX
 
-Mask, zeroing, broadcast and rounding are modifiers and operand wrappers, not
-extra operands:
-
-```c
-dz_u8 b[DZ_MAX_LEN];
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_VADDPS, DZ_ZMM0, DZ_ZMM0, DZ_ZMM1);
-/* vaddps zmm0, zmm0, zmm1                    62 F1 7C 48 58 C1 */
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_VADDPS | DZ_MASK(1) | DZ_ZERO, DZ_ZMM0, DZ_ZMM0, DZ_ZMM1);
-/* vaddps zmm0{k1}{z}, zmm0, zmm1             62 F1 7C C9 58 C1 */
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_VADDPS, DZ_ZMM0, DZ_ZMM1, dz_bcst(dz_ptr(4, DZ_RAX, 0)));
-/* vaddps zmm0, zmm1, [rax]{1to16}            62 F1 74 58 58 00 */
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_VADDPD | DZ_ER_RN, DZ_ZMM1, DZ_ZMM2, DZ_ZMM3);
-/* vaddpd zmm1, zmm2, zmm3, {rn-sae}          62 F1 ED 18 58 CB */
-```
-
-APX adds registers `r16`..`r31`, three-operand forms of legacy instructions
-(new data destination, NDD), flag suppression (NF) and conditional compares:
-
-```c
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_ADD, DZ_R16, DZ_RCX);
-/* add r16, rcx                 REX2          D5 18 01 C8 */
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_ADD, DZ_RAX, DZ_RBX, DZ_RCX);
-/* add rax, rbx, rcx            NDD           62 F4 FC 18 01 CB */
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_ADD | DZ_NF, DZ_RAX, DZ_RBX, DZ_RCX);
-/* {nf} add rax, rbx, rcx       NDD + NF      62 F4 FC 1C 01 CB */
-
-dz_enc(b, sizeof(b), DZ_64, DZ_MN_CCMPB | DZ_DFV(8), DZ_RAX, DZ_RBX);
-/* ccmpb {dfv=of} rax, rbx                    62 F4 C4 02 39 D8 */
-```
-
-Other assemblers may pick a different but equivalent opcode for the same
-instruction. NASM, for example, encodes `add rax, rbx, rcx` as
-`62 F4 FC 18 03 D9`. Both decode to the same instruction.
-
-When decoding, the same information is in `struct dz_insn`:
+Masking, zeroing, broadcast and rounding are not operands. They are in
+`struct dz_insn`, and `dz_format` prints them:
 
 ```c
 if ((insn.enc >> 4) == DZ_ENC_EVEX) {
@@ -1173,8 +714,18 @@ if ((insn.enc >> 4) == DZ_ENC_EVEX) {
 }
 ```
 
-`dz_ops` returns the NDD destination as the first operand, so a three-operand
-`add` decodes to three operands.
+| Bytes | Text |
+|---|---|
+| `62 F1 7C C9 58 C1` | `vaddps zmm0{k1}{z}, zmm0, zmm1` |
+| `62 F1 74 58 58 00` | `vaddps zmm0, zmm1, [rax]{1to16}` |
+| `62 F1 ED 18 58 CB` | `vaddpd zmm1, zmm2, zmm3, {rn-sae}` |
+| `D5 18 01 C8` | `add r16, rcx` |
+| `62 F4 FC 1C 01 CB` | `{nf} add rax, rbx, rcx` |
+| `62 F4 C4 02 39 D8` | `ccmpb {dfv=of} rax, rbx` |
+
+`dz_ops` returns an APX new data destination as the first operand, so a
+three-operand `add` decodes to three operands. An instruction that ignores the
+vector length, such as a scalar one, reports 128 bits.
 
 ## 12. Freestanding use
 
@@ -1182,13 +733,7 @@ The header is written so that the compiler has nothing to call:
 
 - No `#include`, no libc function, no floating point.
 - No structure is zeroed or copied as a whole inside the library, so no
-  `memset`/`memcpy` call is generated. The one exception is the 16-byte
-  `struct dz_op` values that the `dz_enc` / `dz_emit` macros and the operand
-  constructors pass by value; compilers copy those inline, and the audit checks
-  it. Those macros also put a small operand array in the calling function, so a
-  caller compiled with a stack protector (`/GS`, `-fstack-protector-strong`)
-  gets a cookie check there. Code that must not depend on that can call `dz_enc_ops` / `dz_enc_form`
-  with an operand array it fills field by field.
+  `memset`/`memcpy` call is generated.
 - No 64-bit division, multiply or variable 64-bit shift on 32-bit hosts, so
   those builds need no `_alldiv`/`__udivdi3`-style helper.
 - No stack frame above 256 bytes, no recursion, no `alloca`: no stack probe.
@@ -1196,9 +741,11 @@ The header is written so that the compiler has nothing to call:
 - All tables are plain integers with no pointers: zero relocations.
 - No function pointers, no mutable globals, no init function.
 
-This is checked, not assumed. The build audit compiles the header for every
-supported target and optimisation level and fails on any undefined symbol,
-any relocation in the tables, or any indirect jump. See PLAN.md, section 9.
+This is checked, not assumed. `tools/dz_audit.py` compiles the header in 305
+combinations of compiler, target and options and fails on any undefined symbol,
+any relocation in the tables or any indirect jump. See PLAN.md, section 9. The
+kernel, driver and UEFI notes below follow from that; no complete driver or
+module has been built yet.
 
 Some build options make a compiler insert calls that no header can prevent.
 These apply to every compiler:
@@ -1296,7 +843,7 @@ Define these before including the header. All default to off.
 `DZ_STATIC`, `DZ_API`, `DZ_USE_STDINT`, `DZ_LEN_ONLY` and every `DZ_NO_*` /
 `DZ_CFG_*` macro must be defined identically in every file that includes `dizam.h`; a compiler
 `-D` option is the simplest way. `DZ_FN_ATTR`, `DZ_TABLE_ATTR`,
-`DZ_TABLE_BASE`, `DZ_PORTABLE_LOADS` and `DZ_ASSERT` matter only in the
+`DZ_TABLE_BASE` and `DZ_PORTABLE_LOADS` matter only in the
 implementation file.
 
 | Macro | Effect |
@@ -1304,56 +851,32 @@ implementation file.
 | `DZ_IMPLEMENTATION` | Emit the code and tables in this translation unit |
 | `DZ_STATIC` | Make every function `static` |
 | `DZ_API` | Override the linkage of public functions (default `extern`) |
-| `DZ_FN_ATTR` | Extra attributes on every implementation function (not on the inline operand constructors and `dz_enc` / `dz_emit` wrappers) |
+| `DZ_FN_ATTR` | Extra attributes on every implementation function |
 | `DZ_TABLE_ATTR` | Section or alignment attribute for the table object |
 | `DZ_TABLE_BASE` | Expression giving the table address at run time |
 | `DZ_USE_STDINT` | Take integer types from `<stdint.h>` / `<stddef.h>` |
 | `DZ_PORTABLE_LOADS` | Byte-wise loads and stores |
-| `DZ_ASSERT(x)` | Debug assertion hook |
 
 Dropping parts to save space:
 
 | Macro | Removes |
 |---|---|
-| `DZ_LEN_ONLY` | Everything except `dz_len` |
-| `DZ_NO_DETAIL` | The operand-detail tables, and with them `dz_ops`, `dz_detail`, the formatter, the name functions and the encoder |
-| `DZ_NO_FORMAT` | The formatter and name tables |
-| `DZ_NO_ENCODER` | The encoder, emitter and relocation helpers |
-| `DZ_NO_DECODER` | `dz_len`, `dz_decode`, `dz_ops`, `dz_detail`, `dz_target`, `dz_mods`, the formatter, `dz_reloc` and `dz_retarget` (encoder-only build; the operand-detail tables stay) |
-| `DZ_NO_VEX` | VEX instruction rows |
-| `DZ_NO_EVEX` | EVEX instruction rows |
-| `DZ_NO_AMD` | AMD-only instruction rows |
+| `DZ_NO_FORMAT` | `dz_format`, the name functions and their tables |
+| `DZ_NO_DETAIL` | The above, `dz_ops`, `dz_detail` and their tables |
+| `DZ_LEN_ONLY` | Everything except `dz_len`. The decode tables still come along for now (section 16) |
 
-With `DZ_NO_VEX`, `DZ_NO_EVEX` or `DZ_NO_AMD`, `dz_len` is unaffected.
-`dz_decode` treats the removed instructions like any unknown opcode:
-`DZ_E_INVALID` with `insn->len` set, `mnem = DZ_MN_INVALID` and
-`err = DZ_ERR_UD_OPCODE` (or the length under `DZ_F_LAX`). The encoder returns
-`DZ_E_NOFORM` for them.
-
-Optional extras:
+Extras:
 
 | Macro | Adds |
 |---|---|
-| `DZ_CFG_ATT` | AT&T syntax in the formatter |
-| `DZ_CFG_NAME_LOOKUP` | `dz_mnem_find` |
-| `DZ_CFG_SELFTEST` | `int dz_selftest(void)`: checks structure layouts, the load/store macros on this host and a table checksum. Returns 0, or a negative `DZ_E_*` code. |
-| `DZ_CFG_KNC` | Xeon Phi (Knights Corner) MVEX instructions |
-| `DZ_CFG_DRAFT` | Draft-stage extensions (AVX10.3, ACE v2) |
+| `DZ_CFG_NAME_LOOKUP` | `dz_mnem_find`, and 5 KB of tables |
 
-`DZ_LEN_ONLY`, `DZ_NO_*` and `DZ_CFG_*` are compile-time switches. Run-time behaviour is
-always a `DZ_F_*` flag in the mode word.
+Reserved, with no effect yet: `DZ_NO_VEX`, `DZ_NO_EVEX`, `DZ_NO_AMD`,
+`DZ_NO_ENCODER`, `DZ_CFG_ATT`, `DZ_CFG_SELFTEST`, `DZ_CFG_KNC`,
+`DZ_CFG_DRAFT`.
 
-A smaller header for one instruction-set subset (no x87, no AVX-512, ...) is
-produced by regenerating the tables, not by a macro. See PLAN.md, section 6.
-
-### Smallest build
-
-```c
-#define DZ_IMPLEMENTATION
-#define DZ_STATIC
-#define DZ_LEN_ONLY             /* dz_len and about 2 KB of tables (estimate) */
-#include "dizam.h"
-```
+These are compile-time switches. Run-time behaviour is always a `DZ_F_*` flag
+in the mode word.
 
 ## 14. Instruction coverage
 
@@ -1385,9 +908,9 @@ Defaults for the cases where "valid" is a matter of policy:
 | APX (`D5`, EVEX map 4, promoted EVEX forms, `r16`..`r31`) | On | `DZ_F_NO_APX` |
 | MPX | Off | `DZ_F_MPX` |
 | CET, hint NOPs, `POPCNT`/`LZCNT`/`TZCNT` | On | `DZ_F_NO_CET`, `DZ_F_NO_HINTS`, `DZ_F_NO_ABM` |
-| Undocumented aliases | Decoded, never emitted | `DZ_F_DOC_ONLY` |
-| AMD-only instructions | Included | `DZ_NO_AMD` |
-| Knights Corner, draft extensions | Excluded | `DZ_CFG_KNC`, `DZ_CFG_DRAFT` |
+| Undocumented aliases | Decoded | `DZ_F_DOC_ONLY` |
+| AMD-only instructions | Included | |
+| Knights Corner, draft extensions | Excluded | |
 
 Some byte sequences that decoders commonly get wrong, and what dizam does:
 
@@ -1459,9 +982,9 @@ differ.
 
 | Call | clang, ns per instruction |
 |---|---|
-| `dz_len` | 7.7 |
-| `dz_decode` | 18 |
+| `dz_len` | 7.5 |
 | `dz_id` | 11 |
+| `dz_decode` | 18 |
 | `dz_ops` | 13 on top of decode |
 | `dz_detail` | 17 on top of decode |
 | `dz_format` | 18 on top of decode |
@@ -1470,14 +993,22 @@ On the same input HDE64 takes 13.8 ns (the 2009 version shipped with MinHook
 1.3.3) and 15.1 ns (MinHook's current version). The older one gets the length
 of about 4.5% of instructions wrong in a binary that uses AVX.
 
-| Build (x86-64, clang) | Tables | Code |
-|---|---|---|
-| Decoder, detail and text | 86 KB | 17 KB |
-| Without text (`DZ_NO_FORMAT`) | 66 KB | 11 KB |
+With gcc, `dz_len` takes 8.3 ns, `dz_id` 14.7 and `dz_decode` 20.3. Code full of
+AVX is slower: 9, 14 and 23 ns with clang.
 
-These sizes follow the configuration macros, not which functions you call: all
-tables are one object, so the linker cannot drop the parts a program does not
-use. `DZ_LEN_ONLY` does not shrink the tables yet.
+What dizam adds to a finished program (x86-64 Windows, clang `-Os`):
+
+| Configuration | Added |
+|---|---|
+| Everything | 98 KB |
+| `DZ_NO_FORMAT` | 74 KB |
+| `DZ_NO_DETAIL` | 46 KB |
+| `DZ_LEN_ONLY` | 42 KB |
+
+Most of that is one table object, so its size follows the macros and not which
+functions you call. `DZ_LEN_ONLY` needs only about 2 KB of the tables; dropping
+the rest is planned. Define `DZ_IMPLEMENTATION` in one file only, or each copy
+adds the tables again.
 
 | Structure | Bytes |
 |---|---|
@@ -1500,7 +1031,8 @@ if (len < 0) ...
 ```
 
 If only the length is needed, `dz_len(code, avail, DZ_64)` replaces the whole
-thing and needs no structure.
+thing and needs no structure. It is about twice as fast as HDE64, and larger:
+see section 16.
 
 | HDE64 | dizam |
 |---|---|
@@ -1521,7 +1053,8 @@ thing and needs no structure.
 | `hs.flags & F_MODRM`, `F_SIB` | `insn.flags & DZ_IF_MODRM`, `DZ_IF_SIB` |
 | `F_ERROR_OPCODE` | `DZ_E_INVALID`, `insn.err` = `DZ_ERR_UD_*` |
 | `F_ERROR_LENGTH` | `DZ_E_LONG` or `DZ_E_TRUNC` |
-| `F_ERROR_LOCK`, `F_ERROR_OPERAND` | reported only with `DZ_F_STRICT` (`DZ_ERR_PFX_LOCK`, `DZ_ERR_MODRM`) |
+| `F_ERROR_LOCK` | not reported yet; planned for `DZ_F_STRICT` |
+| `F_ERROR_OPERAND` | `DZ_E_INVALID` where no such form exists |
 
 What changes in behaviour, compared with the classic 2009 HDE64:
 
@@ -1531,8 +1064,7 @@ What changes in behaviour, compared with the classic 2009 HDE64:
   holds the length when the structure is known (0 otherwise). `DZ_F_LAX` makes
   `dz_decode` return that length directly, but `DZ_E_TRUNC` and `DZ_E_LONG` are
   still negative. Step as in the loop of section 5.
-- HDE reports an illegal `LOCK` by default. dizam does so only with
-  `DZ_F_STRICT`.
+- HDE reports an illegal `LOCK`. dizam does not yet.
 - VEX, EVEX, XOP, REX2 and the `0F 38` / `0F 3A` maps are decoded. Classic HDE64
   reports these as errors or returns the wrong length, which affects SSSE3,
   SSE4, AES, AVX and newer code.
@@ -1546,18 +1078,14 @@ What changes in behaviour, compared with the classic 2009 HDE64:
   (section 4).
 - **Never pass `avail` = 15 "to be safe".** Pass the bytes that are really
   readable (section 5, "Choosing `avail`").
-- **Form ids are per build.** `insn.form` and the result of `dz_find_form` are
-  only meaningful for the exact `dizam.h` and configuration they came from.
+- **Form ids are per build.** `insn.form` is only meaningful for the exact
+  `dizam.h` it came from.
   Never store them in a file.
 - **`DZ_OP_REL` and RIP-relative `val` values from `dz_ops` are relative to
   address 0.** Use `dz_target` for a real address, or add the instruction
   address yourself.
-- **`dz_enc` assumes address 0.** For a branch or RIP-relative operand that
-  names a real address, use `dz_enc_at`.
 - **After `dz_id`, call `dz_fill`** before using operands, targets or text
   (section 5).
-- **The emitter scribbles ahead.** Unlike `dz_enc`, `dz_emit` may overwrite up
-  to 23 bytes after the instruction, inside `buf + cap` (section 9).
 - **Register numbers versus register ids.** `insn.reg` and `insn.rm` are plain
   numbers (0..31) whose class depends on the instruction. `struct dz_op.reg` is
   a full id with a class. Use `dz_ops` when the class matters.
@@ -1565,8 +1093,8 @@ What changes in behaviour, compared with the classic 2009 HDE64:
   EVEX prefix is present and `AH CH DH BH` otherwise. `dz_ops` resolves this.
 - **16-bit mode** models a 16-bit code segment. Real-mode and virtual-8086
   restrictions are not enforced.
-- **`DZ_F_STRICT` follows documentation**, not silicon. For APX and AVX10.2 no
-  CPU is available to check against.
+- **APX and AVX10.2** follow Intel's documents. No CPU was available to check
+  against.
 - **`/JMC` on MSVC** must be turned off for the implementation file in
   freestanding builds.
 
