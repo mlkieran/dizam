@@ -1428,8 +1428,8 @@ differ.
 
 | Call | clang, ns per instruction |
 |---|---|
-| `dz_len` | 9.6 |
-| `dz_decode` | 22 |
+| `dz_len` | 7.7 |
+| `dz_decode` | 18 |
 | `dz_ops` | 13 on top of decode |
 | `dz_detail` | 17 on top of decode |
 | `dz_format` | 18 on top of decode |

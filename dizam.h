@@ -8730,6 +8730,37 @@ static DZ__NOINL DZ__FN void dz__win_fill(dz_u8 *w, const dz_u8 *p, dz_usize n)
 	} while (0)
 #endif
 
+/*
+ * The same without the prefix: most instructions have none, and each length
+ * waits for the one before it, so the shorter chain is what sets the speed of
+ * a sweep.  A prefix byte lands on an lt entry of 0x20 or more.
+ */
+#ifndef DZ__X32
+#define DZ__HEAD_NP(p)                                      \
+	do {                                                \
+		w = DZ__LD64(p);                            \
+		b0 = (dz_u32)w & 0xff;                      \
+		rex = (((b0 ^ 0x40) - 0x10) >> 31) & m64;   \
+		w >>= rex << 3;                             \
+		esc = (dz_u32)(((dz_u32)w & 0xff) == 0x0f); \
+		sk = rex + esc;                             \
+		rb = b0 & (0u - rex);                       \
+		x = (dz_u32)(w >> (esc << 3));              \
+		DZ__HEAD_TAB;                               \
+	} while (0)
+#else
+#define DZ__HEAD_NP(p)                                    \
+	do {                                              \
+		b0 = (p)[0];                              \
+		rex = (((b0 ^ 0x40) - 0x10) >> 31) & m64; \
+		esc = (dz_u32)((p)[rex] == 0x0f);         \
+		sk = rex + esc;                           \
+		rb = b0 & (0u - rex);                     \
+		x = DZ__LD32((p) + sk);                   \
+		DZ__HEAD_TAB;                             \
+	} while (0)
+#endif
+
 /* what the front end hands to the stages of dz_decode */
 struct dz__st {
 	dz_u32 e;   /* insn.ext; dz__ident adds the legacy map and pp bits */
@@ -8956,9 +8987,9 @@ static DZ__NOINL DZ__FN int dz__len_slow(const dz_u8 *p, dz_usize avail, dz_u32 
 	return dz__parse(&st, p, avail, mode);
 }
 
-DZ_API DZ__FN int dz_len(const void *buf, dz_usize avail, dz_u32 mode)
+/* dz_len with one prefix ahead of the opcode; avail >= 8 */
+static DZ__NOINL DZ__FN int dz__len_pf(const dz_u8 *p, dz_usize avail, dz_u32 mode)
 {
-	const dz_u8 *p = (const dz_u8 *)buf;
 #ifndef DZ__X32
 	dz_u64 w;
 #endif
@@ -8966,12 +8997,6 @@ DZ_API DZ__FN int dz_len(const void *buf, dz_usize avail, dz_u32 mode)
 	dz_u32 b0, b1, b2, t, pf, r0, r1, f0, f1, rex, esc, sk, rb, la, x;
 	dz_u32 ks, mi, ml, ic, il, n;
 
-	/*
-	 * The fast path reads 8 bytes in place and calls nothing; the parser
-	 * gives the same answers and copes with any avail.
-	 */
-	if (dz__unlikely(avail < 8))
-		return dz__len_slow(p, avail, mode);
 	DZ__HEAD(p);
 	if (dz__unlikely(la >= 0x20)) /* prefix, escape, special, no form */
 		return dz__len_slow(p, avail, mode);
@@ -8985,6 +9010,40 @@ DZ_API DZ__FN int dz_len(const void *buf, dz_usize avail, dz_u32 mode)
 	il = DZ__T_IMMK(ks, ic) & ~(0u - (dz_u32)((ic >= 13) & ((x & 0x3000) != 0)));
 	n = sk + 1 + ml + il;
 	(void)rex;
+	return dz__likely(n <= avail) ? (int)n : DZ_E_TRUNC;
+}
+
+DZ_API DZ__FN int dz_len(const void *buf, dz_usize avail, dz_u32 mode)
+{
+	const dz_u8 *p = (const dz_u8 *)buf;
+#ifndef DZ__X32
+	dz_u64 w;
+#endif
+	dz_u32 m64 = (mode >> 1) & 1, a16 = (dz_u32)((mode & 3) == 0) << 5;
+	dz_u32 b0, rex, esc, sk, rb, la, x;
+	dz_u32 ks, mi, ml, ic, il, n;
+
+	/*
+	 * The fast path reads 8 bytes in place and calls nothing; the parser
+	 * gives the same answers and copes with any avail.
+	 */
+	if (dz__unlikely(avail < 8))
+		return dz__len_slow(p, avail, mode);
+	DZ__HEAD_NP(p);
+	if (dz__unlikely(la >= 0x20)) {
+		if (la >> 5 == 1) /* lt category: legacy prefix */
+			return dz__len_pf(p, avail, mode);
+		return dz__len_slow(p, avail, mode);
+	}
+	/* size state: AMD << 4 | (mode + REX.W) << 2 */
+	ks = ((mode & 3) << 2 | ((rb >> 1) & 4)) + ((mode >> 4) & 16);
+	/* mi bit 5: SIB with mod 0, where base 5 adds a disp32 (SDM Vol. 2A 2.1.5) */
+	ml = ((mi & 15) + ((mi >> 3) & 4 & (0u - (dz_u32)(((x >> 16) & 7) == 5)))) &
+	     (0u - (la >> 4));
+	ic = la & 15;
+	/* classes 13 / 14 (F6 / F7): an immediate only for /0 and /1 */
+	il = DZ__T_IMMK(ks, ic) & ~(0u - (dz_u32)((ic >= 13) & ((x & 0x3000) != 0)));
+	n = sk + 1 + ml + il;
 	return dz__likely(n <= avail) ? (int)n : DZ_E_TRUNC;
 }
 
@@ -9303,7 +9362,7 @@ DZ_API DZ__FN int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avai
 	dz_u64 w;
 #endif
 	dz_u32 m64 = (mode >> 1) & 1, a16 = (dz_u32)((mode & 3) == 0) << 5;
-	dz_u32 b0, b1, b2, t, pf, r0, r1, f0, f1, rex, esc, sk, rb, la, x;
+	dz_u32 b0, t, rex, esc, sk, rb, la, x;
 	dz_u32 mi, il, n;
 
 	/*
@@ -9312,20 +9371,18 @@ DZ_API DZ__FN int dz_decode(struct dz_insn *insn, const void *buf, dz_usize avai
 	 */
 	if (dz__unlikely(avail < DZ__WIN))
 		return dz__decode_slow(insn, p, avail, mode);
-	DZ__HEAD(p);
+	DZ__HEAD_NP(p);
 	if (dz__unlikely(la >= 0x20)) /* prefix, escape, special, no form */
 		return dz__decode_slow(insn, p, avail, mode);
 	/* PLAN 7.2, keeping what dz_len drops; n <= 15 < avail */
-	t = ((mode & 3) << 2 | ((rb >> 1) & 4)) + (dz_u32)(b0 == 0x66) + ((mode >> 4) & 16);
+	t = ((mode & 3) << 2 | ((rb >> 1) & 4)) + ((mode >> 4) & 16);
 	il = DZ__T_IMMK(t, la & 15) & ~(0u - (dz_u32)(((la & 15) >= 13) & ((x & 0x3000) != 0)));
 	n = sk + 1 + il +
 	    (((mi & 15) + ((mi >> 3) & 4 & (0u - (dz_u32)(((x >> 16) & 7) == 5)))) &
 	     (0u - (la >> 4)));
 	st.i = (dz_u8)sk;
 	st.smi = (dz_u8)esc; /* legacy map 0 or 1 */
-	/* the one prefix, by its lt code; REX */
-	t = ((DZ__T_LT(m64, b0) & 31) + 11 * m64) & (0u - pf);
-	st.pfx = (dz_u16)((DZ__T_PFX_SET(t) & (0u - pf)) | rex << 8);
+	st.pfx = (dz_u16)(rex << 8);
 	st.e = (rb & 7) << 13 | (rb & 8) << 20;
 	st.x = x;
 	st.la = (dz_u8)la;
