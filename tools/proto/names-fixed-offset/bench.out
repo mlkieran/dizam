@@ -1,0 +1,19 @@
+tables: fixed offsets 17,706 bytes (offsets 3,972, lengths 1,986, pool 11,748); 6-bit tokens 6,937 bytes (../names-and-derived-rows/names_gen.out)
+== clang version 23.1.5 (https://github.com/llvm/llvm-project 392dfff97d29b59d77e5cac6d4b6ef2585fe7117), -O2
+C:/Program Files/LLVM/bin/clang.exe: 2033511 instructions
+fixed offsets, inline move     0.88 ns/name  (min 0.87 max 1.12)
+fixed offsets, dz_mnem_name    4.83 ns/name  (min 4.74 max 4.95)
+6-bit tokens, dz_mnem_name    14.24 ns/name  (min 13.73 max 15.82)
+C:/Program Files/LLVM/bin/clang.exe: 2033511 instructions
+fixed offsets, inline move     0.99 ns/name  (min 0.87 max 1.11)
+fixed offsets, dz_mnem_name    5.03 ns/name  (min 4.84 max 5.28)
+6-bit tokens, dz_mnem_name    13.89 ns/name  (min 13.73 max 15.06)
+== gcc.exe (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r3) 16.2.0, -O2
+C:/Program Files/LLVM/bin/clang.exe: 2033511 instructions
+fixed offsets, inline move     0.88 ns/name  (min 0.88 max 0.89)
+fixed offsets, dz_mnem_name    4.24 ns/name  (min 4.09 max 4.76)
+6-bit tokens, dz_mnem_name    15.82 ns/name  (min 14.77 max 18.09)
+C:/Program Files/LLVM/bin/clang.exe: 2033511 instructions
+fixed offsets, inline move     0.94 ns/name  (min 0.88 max 1.42)
+fixed offsets, dz_mnem_name    4.16 ns/name  (min 4.13 max 4.44)
+6-bit tokens, dz_mnem_name    16.05 ns/name  (min 15.20 max 17.17)

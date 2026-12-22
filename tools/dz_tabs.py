@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dz_ctext  # noqa: E402
+import dz_fmt  # noqa: E402
 import dz_opd  # noqa: E402
 
 if TYPE_CHECKING:
@@ -67,6 +68,14 @@ _ABOUT = {
     "imp": "implicit registers: general read, written, vector read, written",
     "cct": "RFLAGS bits condition code c tests, index c >> 1",
     "isa": "instruction sets, indexed like ty",
+    "txt": "registers, size keywords, broadcast counts: text, length in the top byte",
+    "mno": "mnemonics and fixed words: offset in mnt",
+    "rgo": "per DZ_RC_*: first entry in txt",
+    "mnl": "mnemonics and fixed words: length",
+    "kwi": "memory size in bytes: size keyword",
+    "mnt": "name pool",
+    "fnd": "dz_mnem_find: displacement per bucket",
+    "fns": "dz_mnem_find: id per slot",
 }
 
 
@@ -113,9 +122,11 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
         " * Rows: %d (+ %d error rows = DZ__NROW %d).  Mnemonic ids: %d."
         % (s["rows"], T.defines["DZ__ROW_BIAS"][0], T.defines["DZ__NROW"][0],
            T.defines["DZ__NMNEM"][0] - 1),
-        " * Bytes: %d, of which length tier %d, operands and detail %d."
-        % (sum(T.sizes.values()), sum(T.sizes[n] for n in LENGTH_TIER),
-           sum(T.sizes[n] for n in T.detail)),
+        " * Bytes: %d, of which length tier %d, operands and detail %d,"
+        % (sum(T.sizes[n] for n in T.sizes if n not in T.lookup),
+           sum(T.sizes[n] for n in LENGTH_TIER), sum(T.sizes[n] for n in T.detail)),
+        " * formatter %d; dz_mnem_find adds %d."
+        % (sum(T.sizes[n] for n in T.format), sum(T.sizes[n] for n in T.lookup)),
         " *",
         " * lt[]     Shape byte per opcode.  Below 0x20: [3:0] immediate class,",
         " *          [4] has ModRM.  Else [7:5] category: 1 legacy prefix ([4:0]",
@@ -159,7 +170,7 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
         " * aux[]    [12:0] first slot in tpl, [15:13] slots, [31:20] detail record.",
         " *          [16] with EVEX.ND, [17] in the register form of ModRM: the",
         " *          template is the one that ends where this one starts, one slot",
-        " *          longer.",
+        " *          longer.  [19:18] DZ__MARK_*.",
         " * tpl[]    [3:0] source (DZ__SRC_*), [7:4] DZ_ACC_*, [17:8] type of the",
         " *          memory form or the only form, [27:18] type of the register form",
         " *          of ModRM.rm or of a vector index; or [22:18] number, [28] merges",
@@ -171,11 +182,18 @@ def _comment(T: Tables, meta: dict[str, Any]) -> list[str]:
         " * ty[]     [7:0] bytes, [12:8] DZ_RC_*, 0 = memory, [15:13] the register",
         " *          number is masked with 31 >> this.",
         " * det[]    0: [7:0] flg record, [15:8] imp record.  1: [7:0] x87,",
-        " *          [11:8] DZ_CAT_*.  2: [5:0] DZ_MISC_*, DZ__DM_*, [13:9]",
+        " *          [11:8] DZ_CAT_*, DZ__D1_*.  2: [5:0] DZ_MISC_*, DZ__DM_*, [13:9]",
         " *          DZ__FV_*.  3: type f << 9 | b into isa[].  4, 5: pfx_ok of the",
         " *          memory and of the register form, bit 15 DZ__OK_NOT16.",
         " * flg[]    DZ__FV_REP: + 1 with F2 / F3.  DZ__FV_SHIFT: + 1 when the count",
         " *          is 1, record 0 when it is 0.  DZ__FV_NF: record 0 with NF.",
+        " *",
+        " * Text (absent with DZ_NO_FORMAT too):",
+        " * mno[], mnl[]  Per mnemonic id, then per DZ__W_*: offset and length in",
+        " *          mnt[].  Names overlap there; 24 bytes may be read at any offset.",
+        " * txt[]    [55:0] up to 7 characters, first one lowest, [63:56] length.",
+        " *          Register class << 8 | number is entry rgo[class] + number.",
+        " * fnd[], fns[]  Only with DZ_CFG_NAME_LOOKUP: perfect hash of the names.",
         " *",
         " * Filter word fw (DZ__FW_* are bit numbers):",
         " *   all      [2:0] rm, [5:3] reg, 6 mod == 3, 7 prefix 67, [9:8] mode,",
@@ -290,6 +308,7 @@ def _accessors(T: Tables) -> list[str]:
                    ("DZ__T_D8_BCST(t)", "(((dz_u32)DZ__TAB.d8[t] >> 0x%x) & 1)" % bcst),
                    ("DZ__T_D8_W(t)", "(((dz_u32)DZ__TAB.d8[t] >> 0x%x) & 1)" % d8w))
     lines += _detail_accessors(group)
+    lines += _format_accessors(group)
     lines.append(ACCESS_END)
     return lines
 
@@ -330,16 +349,40 @@ def _detail_accessors(group: Callable[..., list[str]]) -> list[str]:
     return out
 
 
-def _order(T: Tables) -> tuple[list[str], int]:
-    """Members in struct order and how many of them are detail members.  The
-    detail members come first, as one block that ends on 8 bytes: it can be
-    compiled out, and what follows starts with the dz_u64 array."""
-    hot = sorted((n for n in T.arrays if n not in T.detail),
+def _format_accessors(group: Callable[..., list[str]]) -> list[str]:
+    """Accessors of the text tables (dz_fmt.py)."""
+    out = ["#ifdef DZ__FORMAT", "/* text mark of aux word a, DZ__MARK_* */"]
+    out += group(("DZ__T_AUX_MARK(a)", "(((a) >> 0x%x) & 3)" % dz_fmt.AUX_MARK))
+    out.append("/* name entry i: address of its text, length; DZ__NMNEM entries, then DZ__W_* */")
+    out += group(("DZ__T_NAME(i)", "(DZ__TAB.mnt + DZ__TAB.mno[i])"),
+                 ("DZ__T_NAME_LEN(i)", "((dz_u32)DZ__TAB.mnl[i])"))
+    out.append("/* text word i: up to 7 characters | length << 56; first word of register class c */")
+    out += group(("DZ__T_TXT(i)", "(DZ__TAB.txt[i])"),
+                 ("DZ__T_REG(c)", "((dz_u32)DZ__TAB.rgo[c])"))
+    out.append("/* size keyword of n bytes, 0 none; n <= 64 */")
+    out += group(("DZ__T_KW(n)", "((dz_u32)DZ__TAB.kwi[n])"))
+    out += ["#endif /* DZ__FORMAT */", "#ifdef DZ__LOOKUP",
+            "/* bucket b: displacement; slot i: mnemonic id */"]
+    out += group(("DZ__T_FIND_DISP(b)", "((dz_u32)DZ__TAB.fnd[b])"),
+                 ("DZ__T_FIND_ID(i)", "((dz_u32)DZ__TAB.fns[i])"))
+    out.append("#endif /* DZ__LOOKUP */")
+    return out
+
+
+def _blocks(T: Tables) -> list[tuple[str, list[str]]]:
+    """Members in struct order as (guard macro or "", names).  The optional
+    blocks come first and each ends on 8 bytes, so that compiling one out
+    never moves padding into the struct."""
+    out = [("DZ__LOOKUP", list(T.lookup)), ("DZ__FORMAT", list(T.format)),
+           ("DZ__DETAIL", list(T.detail))]
+    for guard, members in out:
+        size = sum(T.sizes[n] for n in members)
+        if size % 8:
+            raise EmitError("the %s block is %d bytes" % (guard, size))
+    taken = {n for _, members in out for n in members}
+    hot = sorted((n for n in T.arrays if n not in taken),
                  key=lambda n: -_BYTES[T.arrays[n][0]])
-    block = sum(T.sizes[n] for n in T.detail)
-    if block % 8:
-        raise EmitError("the detail block is %d bytes" % block)
-    return list(T.detail) + hot, len(T.detail)
+    return out + [("", hot)]
 
 
 def emit(T: Tables, meta: dict[str, Any]) -> str:
@@ -348,14 +391,17 @@ def emit(T: Tables, meta: dict[str, Any]) -> str:
     out += dz_ctext.defines([
         (name, "0x%08xu" % value if value > 0xFFFF else "0x%x" % value, note)
         for name, (value, note) in T.defines.items()])
-    order, ndetail = _order(T)
+    blocks = _blocks(T)
     out += ["", "#if !defined(DZ_LEN_ONLY) && !defined(DZ_NO_DETAIL)", "#define DZ__DETAIL",
-            "#endif", "", "struct dz__tabs {", "#ifdef DZ__DETAIL"]
-    for i, name in enumerate(order):
-        if i == ndetail:
-            out.append("#endif")
-        ctype, values = T.arrays[name]
-        out.append("\t%s %s[0x%x];" % (ctype, name, len(values)))
+            "#endif",
+            "#if defined(DZ__DETAIL) && !defined(DZ_NO_FORMAT) && !defined(DZ_NO_DECODER)",
+            "#define DZ__FORMAT", "#endif",
+            "#if defined(DZ__FORMAT) && defined(DZ_CFG_NAME_LOOKUP)",
+            "#define DZ__LOOKUP", "#endif", "", "struct dz__tabs {"]
+    for guard, members in blocks:
+        out += ["#ifdef " + guard] if guard else []
+        out += ["\t%s %s[0x%x];" % (T.arrays[n][0], n, len(T.arrays[n][1])) for n in members]
+        out += ["#endif"] if guard else []
     out += ["};", "",
             "#ifndef DZ_TABLE_ATTR", "#define DZ_TABLE_ATTR", "#endif",
             "#ifdef DZ_TABLE_BASE",
@@ -367,15 +413,15 @@ def emit(T: Tables, meta: dict[str, Any]) -> str:
             "/* data only: the layout below is the generator's, not the formatter's */",
             "/* clang-format off */",
             "DZ_TABLE_ATTR static const struct dz__tabs dz__tab DZ__TAB_UNUSED = {"]
-    out.append("#ifdef DZ__DETAIL")
-    for i, name in enumerate(order):
-        if i == ndetail:
-            out.append("#endif")
-        ctype, values = T.arrays[name]
-        lines = _array(name, ctype, values)
-        if i + 1 < len(order):
-            lines[-1] += ","
-        out += lines
+    last = blocks[-1][1][-1]
+    for guard, members in blocks:
+        out += ["#ifdef " + guard] if guard else []
+        for name in members:
+            lines = _array(name, *T.arrays[name])
+            if name != last:
+                lines[-1] += ","
+            out += lines
+        out += ["#endif"] if guard else []
     out += ["};", "/* clang-format on */"]
     out += _accessors(T)
     text = "\n".join(out) + "\n"
@@ -450,7 +496,7 @@ def parse(text: str) -> tuple[dict[str, int], dict[str, list[int]]]:
 
 def sizes(T: Tables) -> tuple[list[tuple[str, int]], int, int]:
     """[(table, bytes)] in struct order, then the totals."""
-    out = [(n, T.sizes[n]) for n in _order(T)[0]]
+    out = [(n, T.sizes[n]) for _, members in _blocks(T) for n in members]
     length = sum(T.sizes[n] for n in LENGTH_TIER)
     return out, length, sum(T.sizes.values())
 

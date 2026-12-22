@@ -85,6 +85,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dz_fmt  # noqa: E402
 import dz_opd  # noqa: E402
 
 State = dict[str, int]
@@ -374,6 +375,7 @@ class Db:
     def __init__(self, data: dict[str, Any]) -> None:
         self.meta = data["meta"]
         self.ids = data["ids"]
+        self.texts = data["texts"]
         self.isa = data["isa"]
         self.rows = [Row(j) for j in data["rows"]]
         self.doms: dict[str, dict[str, tuple[int, ...]]] = {}
@@ -1602,6 +1604,9 @@ class Tables:
         self.validity_direct: int
         self.detail: tuple[str, ...]          # arrays of the detail tier
         self.detail_stats: collections.OrderedDict[str, int]
+        self.format: tuple[str, ...]          # arrays of the formatter
+        self.lookup: tuple[str, ...]          # arrays of dz_mnem_find
+        self.format_stats: collections.OrderedDict[str, int]
         self.share: dict[str, Any]
         self.copies: int
         self.stats: collections.OrderedDict[str, int]
@@ -1849,11 +1854,19 @@ def build(db: Db, shapes: ShapeRows, log: Callable[[str], None] = lambda s: None
             ("sm", 64, 16), ("vp", len(classes.vp), _bits(len(classes.recs))))]
     T.validity_direct = len(classes.vals) * 16   # 2 inline records per class
     words = [classes.words[c] for c in classes.row_class]
-    detail = dz_opd.build(forms, [w >> 5 & 7 for w in words], [w >> 19 & 1 for w in words],
-                          db.meta["widths"], db.isa, ROW_BIAS, osz_word)
+    kinds, ligs = [w >> 5 & 7 for w in words], [bool(w >> 19 & 1) for w in words]
+    marks = dz_fmt.marks(forms, kinds, ligs, db.meta["widths"], dict(zip(db.ids, db.texts)),
+                         dz_opd.RowStates(osz_word))
+    detail = dz_opd.build(forms, kinds, ligs, db.meta["widths"], db.isa, ROW_BIAS, osz_word,
+                          marks)
     A.update(detail.arrays)
     D.update(detail.defines)
     T.detail, T.detail_stats = tuple(detail.arrays), detail.stats
+    text = dz_fmt.build(db.texts)
+    A.update(text.arrays)
+    A.update(text.lookup)
+    D.update(text.defines)
+    T.format, T.lookup, T.format_stats = tuple(text.arrays), tuple(text.lookup), text.stats
     T.check("no row lists more than %d operands" % dz_opd.MAX_OPS, not detail.over,
             ", ".join(detail.over))
     for name, (ctype, values) in A.items():
@@ -2224,7 +2237,7 @@ def main(argv: list[str]) -> int:
         db, shapes = load(outdir)
         T = build(db, shapes, lambda s: print("  %-22s %6.1f s" % (
             s, time.perf_counter() - t0)))
-    except (BuildError, dz_opd.OpdError) as e:
+    except (BuildError, dz_opd.OpdError, dz_fmt.FmtError) as e:
         print("dz_sel: build error: %s" % e, file=sys.stderr)
         return 1
     except OSError as e:

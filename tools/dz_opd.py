@@ -29,10 +29,11 @@ type of the index register in ``T1``.
 aux[row]     [12:0] first slot in tpl, [15:13] slot count, [31:20] detail
              record.  Bit 16 (with EVEX.ND) and bit 17 (register form of
              ModRM): the row uses the template that ends where this one
-             starts, one slot longer.
+             starts, one slot longer.  [19:18] text mark (dz_fmt.py).
 tpl[]        slots, see ``slot_word``; templates share equal runs.
 det[]        6 half-words per record: [7:0] flag record, [15:8] implicit
-             record | [7:0] x87 byte, [11:8] category | [8:0] misc bits,
+             record | [7:0] x87 byte, [11:8] category, [15:12]
+             text marks (dz_fmt.py) | [8:0] misc bits,
              [13:9] flag variant, [14] opmask read, [15] and written |
              instruction-set type (f << 9 | b) | pfx_ok of the memory form |
              pfx_ok of the register form (both: bit 15 no 67 in 32-bit mode).
@@ -639,8 +640,8 @@ class Detail:
         self.flags = Pool([0] * 5)
         self.records = Pool([0] * 6)
 
-    def row(self, row: Row, kind: int,
-            states: list[tuple[dict[str, int], dict[str, int]]]) -> tuple[int, ...]:
+    def row(self, row: Row, kind: int, states: list[tuple[dict[str, int], dict[str, int]]],
+            mark: int) -> tuple[int, ...]:
         misc = self._misc(row)
         imp, extra = self._implicit(row)
         misc |= extra
@@ -648,7 +649,7 @@ class Detail:
         isa = self.isa.add(
             [(key, self.isa_ids.index(lookup(row.j["props"]["isa"], _desc_state(st))))
              for st, key in states], row.label())
-        return (flg | imp << 8, x87 | dz_ids.CATS.index(category(row)) << 8,
+        return (flg | imp << 8, x87 | dz_ids.CATS.index(category(row)) << 8 | mark,
                 misc | variant << FV_SHIFT_BY, isa, prefixes(row, 0), prefixes(row, 1))
 
     def _implicit(self, row: Row) -> tuple[int, int]:
@@ -935,15 +936,17 @@ def _pad8(arrays: collections.OrderedDict[str, tuple[str, list[int]]],
 
 def build(rows: Sequence[Row], kinds: Sequence[int], ligs: Sequence[bool],
           widths: dict[str, Any], isa_ids: Sequence[str], bias: int,
-          osz_word: Callable[[Iterable[str]], int]) -> Result:
-    """The tables for ``rows`` (final order; ids start at ``bias``)."""
+          osz_word: Callable[[Iterable[str]], int],
+          marks: Sequence[tuple[int, int]]) -> Result:
+    """The tables for ``rows`` (final order; ids start at ``bias``).
+    ``marks``: the formatter's bits per row (dz_fmt.marks)."""
     states = RowStates(osz_word)
     ops, det = Operands(widths), Detail(isa_ids)
     templates, records = [], []
-    for row, kind, lig in zip(rows, kinds, ligs):
+    for row, kind, lig, mark in zip(rows, kinds, ligs, marks):
         st = states.of(row, kind, lig)
         templates.append(ops.row(row, st))
-        records.append(det.records.add([det.row(row, kind, st)]))
+        records.append(det.records.add([det.row(row, kind, st, mark[1])]))
     ty, ty_words = ops.types.layout()
     isa, isa_words = det.isa.layout()
     templates = [tuple(p and [_resolve(w, ty_words) for w in p] for p in t[:2]) + t[2:]
@@ -957,7 +960,8 @@ def build(rows: Sequence[Row], kinds: Sequence[int], ligs: Sequence[bool],
     r = Result()
     r.over = ops.over
     A = r.arrays
-    A["aux"] = ("dz_u32", [0] * bias + [a | d << 20 for a, d in zip(aux, records)])
+    A["aux"] = ("dz_u32", [0] * bias + [a | m[0] | d << 20
+                                          for a, d, m in zip(aux, records, marks)])
     A["tpl"] = ("dz_u32", slots)
     A["flg"] = ("dz_u32", det.flags.flat())
     A["ty"] = ("dz_u16", ty)

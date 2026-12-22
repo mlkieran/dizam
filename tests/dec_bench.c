@@ -1,6 +1,6 @@
 /*
- * dec_bench.c - timing of dz_len, dz_decode, dz_ops and dz_detail, optionally
- * of HDE64.
+ * dec_bench.c - timing of dz_len, dz_decode, dz_ops, dz_detail, dz_format and
+ * dz_mnem_name, optionally of HDE64.
  *
  *   clang -O2 tests/dec_bench.c -o build/bench/dec_bench
  *   clang -O2 -DDEC_HDE -Ibuild/hde/v1.3.3 tests/dec_bench.c -o build/bench/dec_bench_hde
@@ -13,9 +13,11 @@
  * pinned to logical CPU 2 (a P-core on the development machine) at high
  * priority.
  *
- * dz_ops and dz_detail are timed on instructions decoded beforehand, 1024 at
- * a time (their struct dz_insn fits the L2 cache), so the figure is their own
- * cost.  -DDEC_NO_OPS leaves them out, for a header without them.
+ * dz_ops, dz_detail, dz_format and dz_mnem_name are timed on instructions
+ * decoded beforehand, 1024 at a time (their struct dz_insn fits the L2 cache),
+ * so the figure is their own cost.  "decode+fmt" is one sweep that decodes and
+ * formats each instruction.  -DDEC_NO_OPS leaves dz_ops and what follows it
+ * out, for a header without them, -DDEC_NO_FMT the text functions.
  *
  * With -DDEC_HDE the file pulls in hde64.c from the include path and adds:
  * hde64_disasm over the same sweep (following its own lengths), and the
@@ -169,7 +171,11 @@ static size_t ncode, nrow, nrowb;
 static unsigned *row_off, *row_mode;
 static volatile unsigned long long sink;
 
-enum { K_LEN, K_DEC, K_HDE, K_OPS, K_DETAIL };
+#ifdef DEC_NO_OPS
+#define DEC_NO_FMT
+#endif
+
+enum { K_LEN, K_DEC, K_HDE, K_OPS, K_DETAIL, K_FMT, K_NAME, K_DECFMT };
 
 static unsigned long sweep(int k)
 {
@@ -181,6 +187,9 @@ static unsigned long sweep(int k)
 	unsigned long cnt = 0;
 	size_t off;
 	int r;
+#ifndef DEC_NO_FMT
+	char text[DZ_FMT_MAX];
+#endif
 
 	for (off = 0; off < ncode; off += (size_t)r, cnt++) {
 		if (k == K_LEN) {
@@ -192,6 +201,15 @@ static unsigned long sweep(int k)
 			sum += insn.mnem;
 			if (r <= 0)
 				r = insn.len ? insn.len : 1;
+#ifndef DEC_NO_FMT
+		} else if (k == K_DECFMT) {
+			r = dz_decode(&insn, code + off, ncode + PAD - off, DZ_64);
+			if (r > 0)
+				sum += (unsigned)dz_format(text, sizeof(text), &insn, off, 0) +
+				       (unsigned char)text[0];
+			else
+				r = insn.len ? insn.len : 1;
+#endif
 		} else {
 #ifdef DEC_HDE
 			r = (int)hde64_disasm(code + off, &hs);
@@ -213,6 +231,9 @@ static unsigned long long run_block(int k, unsigned n)
 {
 	struct dz_op op[DZ_MAX_OPS];
 	struct dz_info info;
+#ifndef DEC_NO_FMT
+	char text[DZ_FMT_MAX];
+#endif
 	unsigned long long sum = 0;
 	unsigned i;
 
@@ -220,6 +241,14 @@ static unsigned long long run_block(int k, unsigned n)
 		if (k == K_OPS) {
 			sum += (unsigned)dz_ops(&block[i], op, DZ_MAX_OPS);
 			sum += op[0].reg;
+#ifndef DEC_NO_FMT
+		} else if (k == K_FMT) {
+			sum += (unsigned)dz_format(text, sizeof(text), &block[i], 0x140001000, 0);
+			sum += (unsigned char)text[0];
+		} else if (k == K_NAME) {
+			sum += (unsigned)dz_mnem_name(block[i].mnem, text, sizeof(text));
+			sum += (unsigned char)text[0];
+#endif
 		} else {
 			dz_detail(&block[i], &info);
 			sum += info.gpr_rd ^ info.fl_mod;
@@ -264,7 +293,7 @@ static void time_blocks(int k, const char *name, int over_rows)
 	for (i = 0; i < RUNS; i++)
 		t[i] = timed_blocks(k, over_rows, &cnt);
 	m = median(t);
-	printf("%-11s %-6s %9lu insns  %6.2f ns/insn  (min %.2f max %.2f)\n", name,
+	printf("%-12s %-6s %9lu insns  %6.2f ns/insn  (min %.2f max %.2f)\n", name,
 	       over_rows ? "rows" : "sweep", cnt, m * 1e9 / cnt, t[0] * 1e9 / cnt,
 	       t[RUNS - 1] * 1e9 / cnt);
 }
@@ -306,7 +335,7 @@ static void time_sweep(int k, const char *name)
 		t[i] = now() - t0;
 	}
 	m = median(t);
-	printf("%-11s sweep  %9lu insns  %6.2f ns/insn  %7.1f MB/s  (min %.2f max %.2f)\n", name,
+	printf("%-12s sweep  %9lu insns  %6.2f ns/insn  %7.1f MB/s  (min %.2f max %.2f)\n", name,
 	       cnt, m * 1e9 / cnt, ncode / m / 1e6, t[0] * 1e9 / cnt, t[RUNS - 1] * 1e9 / cnt);
 }
 
@@ -322,7 +351,7 @@ static void time_rows(int k, const char *name)
 		t[i] = now() - t0;
 	}
 	m = median(t) / reps;
-	printf("%-11s rows   %9zu insns  %6.2f ns/insn  %7.1f MB/s\n", name, nrow, m * 1e9 / nrow,
+	printf("%-12s rows   %9zu insns  %6.2f ns/insn  %7.1f MB/s\n", name, nrow, m * 1e9 / nrow,
 	       nrowb / m / 1e6);
 }
 
@@ -421,12 +450,20 @@ int main(int argc, char **argv)
 	time_blocks(K_OPS, "dz_ops", 0);
 	time_blocks(K_DETAIL, "dz_detail", 0);
 #endif
+#ifndef DEC_NO_FMT
+	time_blocks(K_FMT, "dz_format", 0);
+	time_blocks(K_NAME, "dz_mnem_name", 0);
+	time_sweep(K_DECFMT, "decode+fmt");
+#endif
 	if (nrow) {
 		time_rows(K_LEN, "dz_len");
 		time_rows(K_DEC, "dz_decode");
 #ifndef DEC_NO_OPS
 		time_blocks(K_OPS, "dz_ops", 1);
 		time_blocks(K_DETAIL, "dz_detail", 1);
+#endif
+#ifndef DEC_NO_FMT
+		time_blocks(K_FMT, "dz_format", 1);
 #endif
 	}
 #ifdef DEC_HDE

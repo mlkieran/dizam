@@ -62,6 +62,7 @@ OVERLAY = HERE / "overlay"
 
 sys.path.insert(0, str(HERE))
 import dz_ids    # noqa: E402
+import dz_fmt    # noqa: E402
 import dz_opd    # noqa: E402
 import dz_rows   # noqa: E402
 import dz_sel    # noqa: E402
@@ -688,8 +689,10 @@ def report_tables(T: dz_sel.Tables) -> list[str]:
         out.append("  %-8s %-6s x %5d  %6d  %s" % (
             name, T.arrays[name][0], len(T.arrays[name][1]), n,
             "(length tier)" if name in dz_tabs.LENGTH_TIER else ""))
-    out.append("  length tier %d, length + decode %d, operands + detail %d" % (
-        length, total - sum(T.sizes[n] for n in T.detail), sum(T.sizes[n] for n in T.detail)))
+    detail, text, find = (sum(T.sizes[n] for n in m) for m in (T.detail, T.format, T.lookup))
+    out.append("  length tier %d, length + decode %d, operands + detail %d, formatter %d, "
+               "dz_mnem_find %d" % (length, total - detail - text - find, detail, text, find))
+    out.append("  formatter: " + ", ".join("%s %d" % kv for kv in T.format_stats.items()))
     out.append("  operands and detail: " + ", ".join(
         "%s %d" % kv for kv in T.detail_stats.items()))
     out += ["", "bit-packed against byte-aligned (entries, bits, bytes "
@@ -804,7 +807,7 @@ def run(args: argparse.Namespace) -> int:
         try:
             tables = dz_sel.build(dz_sel.Db(data), shapes_dict(lines),
                                   lambda label: clock("stage 7/8: " + label))
-        except (dz_sel.BuildError, dz_opd.OpdError) as e:
+        except (dz_sel.BuildError, dz_opd.OpdError, dz_fmt.FmtError) as e:
             model.fail("stage 7", [str(e)])
     if tables is not None:
         for row in tables.db.rows:
@@ -842,9 +845,10 @@ def print_tables(T: dz_sel.Tables, header: str | None, spliced: bool | None) -> 
         print("  FAIL %s%s" % (label, " - " + note if note else ""))
     sizes, length, total = dz_tabs.sizes(T)
     print("  tables: " + ", ".join("%s %d" % kv for kv in sizes))
-    detail = sum(T.sizes[n] for n in T.detail)
-    print("  length tier %d bytes, length + decode %d bytes, operands + detail %d bytes"
-          % (length, total - detail, detail))
+    detail, text, find = (sum(T.sizes[n] for n in m) for m in (T.detail, T.format, T.lookup))
+    print("  length tier %d bytes, length + decode %d bytes, operands + detail %d bytes, "
+          "formatter %d bytes, dz_mnem_find %d bytes"
+          % (length, total - detail - text - find, detail, text, find))
     if header:
         print("  %s: %s" % (header, "NOT spliced (assertions failed)" if bad
                             else "tables spliced" if spliced else "up to date"))

@@ -3,16 +3,15 @@
 A single-header x86 / x86-64 instruction decoder **and** encoder for C and C++.
 No C runtime, no STL, no allocation, no `#include`.
 
-> **Status: specification.** `dizam.h` has not been written yet. This file is the
-> contract the implementation is being built to, and [PLAN.md](PLAN.md) is how it
-> gets built. The API below is the intended shape; PLAN.md schedules a second
-> ergonomics review before implementation, and names and signatures may change
-> until that review is done. Every speed and size figure is a **target or
-> estimate**; nothing has been measured. The build audit (section 12) and the
-> smoketest (section 15) are described in the present tense; neither exists yet.
-> **Scope of the first release:** the decoder (length, decode, operands, text)
-> and the smoketest. The encoder, emitter and relocation helpers (sections 8 to
-> 10) are deferred: they are declared in the header but not implemented.
+> **Status: decoder working, encoder not written.** `dz_len`, `dz_decode`,
+> `dz_ops`, `dz_detail`, `dz_target` and the text functions of section 7 are
+> implemented and tested. The encoder, the emitter and the relocation helpers
+> (sections 8 to 10, and the encoding half of 11) are declared in the header
+> but have no code yet: calling them fails at link time. Signatures may still
+> change before the first release. [PLAN.md](PLAN.md) has the design and the
+> measurements. Strict validation (`DZ_F_STRICT`), Knights Corner and the
+> `DZ_NO_VEX` / `DZ_NO_EVEX` / `DZ_NO_AMD` switches are accepted but do nothing
+> yet.
 
 ```c
 #define DZ_IMPLEMENTATION
@@ -38,7 +37,7 @@ int n = dz_len(ptr, avail, DZ_64);        /* 48 8B 44 24 08  ->  5 */
 13. [Configuration macros](#13-configuration-macros)
 14. [Instruction coverage](#14-instruction-coverage)
 15. [The smoketest](#15-the-smoketest)
-16. [Size and speed targets](#16-size-and-speed-targets)
+16. [Size and speed](#16-size-and-speed)
 17. [Coming from HDE32 / HDE64](#17-coming-from-hde32--hde64)
 18. [Gotchas](#18-gotchas)
 19. [Licence](#19-licence)
@@ -606,7 +605,7 @@ any of the option bits:
 | `fmt` | Effect |
 |---|---|
 | `DZ_FMT_INTEL` | Intel syntax that NASM accepts (default) |
-| `DZ_FMT_ATT` | AT&T syntax. Needs `DZ_CFG_ATT`. |
+| `DZ_FMT_ATT` | Reserved for AT&T syntax. Prints Intel syntax for now. |
 | `DZ_FMT_UPPER` | Option: upper-case mnemonics and registers |
 | `DZ_FMT_RELADDR` | Option: print branch targets as `$+n` |
 | `DZ_FMT_SIZES` | Option: always print memory size keywords (`qword [..]`) |
@@ -620,6 +619,16 @@ vaddps zmm0{k1}{z}, zmm0, zmm1
 vaddpd zmm1, zmm2, zmm3, {rn-sae}
 {nf} add rax, rbx, rcx
 ```
+
+- A memory size keyword is left out when a register operand shows the size, and
+  printed when the text would otherwise be ambiguous.
+- `lock` is always printed. Other prefixes appear only where they mean
+  something. `o16`, `o32`, `o64`, `a16` and `a32` appear when no operand shows
+  the size.
+- When `cap` is 144 or more, bytes after the terminator but inside `cap` may be
+  overwritten.
+- An unknown mnemonic id prints `(bad)`; an unknown register id prints an empty
+  string.
 
 The formatter uses no `printf`, no varargs and no division.
 
@@ -752,7 +761,8 @@ int dz_mnem_find(const char *name, dz_usize len);   /* needs DZ_CFG_NAME_LOOKUP 
 ```
 
 returns the `DZ_MN_*` id for a mnemonic's text, or `DZ_MN_INVALID` (0) if
-unknown. When two ids print the same text it returns the lower id.
+unknown. When two ids print the same text it returns the lower id. The name must be in
+lower case.
 
 ### Modifiers
 
@@ -1275,7 +1285,7 @@ Dropping parts to save space:
 | Macro | Removes |
 |---|---|
 | `DZ_LEN_ONLY` | Everything except `dz_len` |
-| `DZ_NO_DETAIL` | The operand-detail tables, and with them `dz_ops`, `dz_detail`, the formatter and the encoder |
+| `DZ_NO_DETAIL` | The operand-detail tables, and with them `dz_ops`, `dz_detail`, the formatter, the name functions and the encoder |
 | `DZ_NO_FORMAT` | The formatter and name tables |
 | `DZ_NO_ENCODER` | The encoder, emitter and relocation helpers |
 | `DZ_NO_DECODER` | `dz_len`, `dz_decode`, `dz_ops`, `dz_detail`, `dz_target`, `dz_mods`, the formatter, `dz_reloc` and `dz_retarget` (encoder-only build; the operand-detail tables stay) |
@@ -1438,48 +1448,38 @@ by GNU objdump and llvm-objdump, and accepted only when at least two
 independent tool lineages (NASM, LLVM, binutils) agree. Operand and detail
 expectations come from the XED database through a separate reference decoder.
 
-## 16. Size and speed targets
+## 16. Size and speed
 
-**Nothing here is measured.** These are the design targets and the reasoning
-behind them; the benchmark in PLAN.md decides whether they hold.
+Measured on an i9-14900KS, one pinned core, Windows 11, `-O2`, over the first
+8 MiB of a real code section (2,033,512 instructions). Your numbers will
+differ.
 
-Structure sizes follow exactly from the layouts:
+| Call | clang, ns per instruction |
+|---|---|
+| `dz_len` | 9.6 |
+| `dz_decode` | 22 |
+| `dz_ops` | 13 on top of decode |
+| `dz_detail` | 17 on top of decode |
+| `dz_format` | 18 on top of decode |
+
+On the same input HDE64 takes 13.8 ns (the 2009 version shipped with MinHook
+1.3.3) and 15.1 ns (MinHook's current version). The older one gets the length
+of about 4.5% of instructions wrong in a binary that uses AVX.
+
+| Build (x86-64, clang) | Tables | Code |
+|---|---|---|
+| Decoder, detail and text | 86 KB | 17 KB |
+| Without text (`DZ_NO_FORMAT`) | 66 KB | 11 KB |
+
+These sizes follow the configuration macros, not which functions you call: all
+tables are one object, so the linker cannot drop the parts a program does not
+use. `DZ_LEN_ONLY` does not shrink the tables yet.
 
 | Structure | Bytes |
 |---|---|
 | `struct dz_insn` | 48 |
 | `struct dz_op` | 16 |
 | `struct dz_info` | 48 |
-| `struct dz_label`, `struct dz_fixup` | 8 each |
-| `struct dz_asm` | 64 (64-bit hosts) |
-
-Table sizes are estimates until the generator runs on the real database:
-
-| Build | Tables (estimate) |
-|---|---|
-| `DZ_LEN_ONLY` | about 2 KB |
-| Length + decode | about 45 KB |
-| + operand detail | about 85 KB |
-| Everything (formatter, encoder) | about 137 KB |
-
-These sizes are selected by the `DZ_LEN_ONLY` / `DZ_NO_*` macros, not by which
-functions you call. All tables are one object, so the linker cannot drop the
-parts a program does not use: a default build carries the full table even if
-only `dz_len` is called.
-
-Speed targets, in CPU cycles per instruction with warm caches:
-
-| Call | Target |
-|---|---|
-| `dz_len`, linear sweep | 20 or less |
-| `dz_decode` | 35 on common opcodes, 50 mixed |
-| `dz_ops` | 30 or less on top of decode |
-| `dz_format` | 200 or less |
-| `dz_enc_form` / `dz_enc` | 40 / 80 or less |
-
-For scale, the fastest published full decoders run at roughly 10 ns per
-instruction on current desktop CPUs. No published timing for HDE64 was found,
-so whether `dz_len` beats it is something only the benchmark can answer.
 
 ## 17. Coming from HDE32 / HDE64
 

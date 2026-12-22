@@ -11,6 +11,8 @@ Writes one file per group under ``--out``:
         bits, ModRM.reg and .rm, vvvv, opmask, zeroing, is4
   mem   each memory form with random addressing: mod, SIB, displacement,
         segment and 67 prefixes
+  wide  each of them with every vector length, W, EVEX.b and operand size the
+        row accepts
   edge  hand-picked structures (byte registers, moffs, far, relative, ...)
   sdm   ops_sdm.py: common instructions with what the Intel SDM documents,
         written by hand
@@ -51,7 +53,7 @@ sys.path.insert(0, str(HERE))
 import dec_vectors   # noqa: E402
 import tab_check     # noqa: E402
 
-GROUPS = ("rows", "regs", "mem", "edge", "sdm")
+GROUPS = ("rows", "regs", "mem", "wide", "edge", "sdm")
 Pattern = dict[str, Any]
 FIELDS = ("len opc_off modrm_off disp_off imm_off disp_sz imm_sz enc mnem form opcode modrm "
           "sib szs ext pfx seg flags reg rm base index scale vvvv err imm_cls disp imm").split()
@@ -703,6 +705,36 @@ def vary_mem(rng: random.Random, data: bytes, x: Insn) -> bytes:
     return bytes(d) + body + disp + imm + suffix
 
 
+def vary_width(data: bytes, x: Insn) -> list[bytes]:
+    """The encoding with every value of L'L, W and EVEX.b, or with 66 and
+    REX.W added (the caller keeps those that stay in the row)."""
+    body = bytes(data[:x.len])
+    kind, at = _prefix_at(x)
+    out = []
+    if kind == "evex":
+        for w, high in ((w, ll << 5 | b << 4) for w in (0, 0x80) for ll in range(4)
+                        for b in (0, 1)):
+            d = bytearray(body)
+            d[at + 1] = d[at + 1] & 0x7F | w
+            d[at + 2] = d[at + 2] & 0x8F | high
+            out.append(bytes(d))
+    elif kind == "vex3" or kind == "vex" and body[at - 3:at - 2] == b"\xc4":
+        for v in (0, 4, 0x80, 0x84):
+            d = bytearray(body)
+            d[x.opc_off - 1] = d[x.opc_off - 1] & 0x7B | v
+            out.append(bytes(d))
+    elif kind == "vex":
+        for v in (0, 4):
+            d = bytearray(body)
+            d[at - 1] = d[at - 1] & 0xFB | v
+            out.append(bytes(d))
+    else:
+        out = [body, b"\x66" + body]
+        if x.szs >> 6 == 2 and kind == "rex" and not x.pfx & PFX_REX:
+            out += [o[:at + n] + b"\x48" + o[at + n:] for n, o in enumerate(list(out))]
+    return sorted(set(out))
+
+
 # workers
 
 _MODEL: dec_vectors.Model | None = None
@@ -785,6 +817,12 @@ def _work(task: tuple[str, int, list[tuple[bytes, int, int]]]) -> tuple[Any, ...
                 continue
             if group in ("rows", "edge"):
                 add(data, word, x)
+                continue
+            if group == "wide":
+                for new in vary_width(data, x):
+                    y = _decode(new + tab_check.FILLER, word)
+                    if y is not None and y.form == form and y.len == len(new) <= 15:
+                        add(new, word, y)
                 continue
             if group == "mem" and not (x.flags & 1 and x.flags & 4):
                 continue
@@ -870,7 +908,7 @@ def build(args: argparse.Namespace) -> int:
     vectors, want = tab_check.row_vectors(db)
     size = 200
     tasks = [(group, n, vectors[i:i + size])
-             for group in ("rows", "regs", "mem")
+             for group in ("rows", "regs", "mem", "wide")
              for n, i in enumerate(range(0, len(vectors), size))]
     tasks.append(("edge", 0, edge_items()))
     parts: collections.defaultdict[str, dict[int, bytes]] = collections.defaultdict(dict)

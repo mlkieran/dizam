@@ -267,7 +267,7 @@ static int dump(void)
 
 int main(int argc, char **argv)
 {
-	static const char *const all[] = {"rows", "regs", "mem", "edge", "sdm"};
+	static const char *const all[] = {"rows", "regs", "mem", "wide", "edge", "sdm"};
 	const char *dir = "build/ops_vectors";
 	const char *const *groups = all;
 	int ngroups = (int)(sizeof(all) / sizeof(all[0]));
