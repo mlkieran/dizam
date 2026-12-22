@@ -1538,10 +1538,10 @@ What changes in behaviour, compared with the classic 2009 HDE64:
 
 ## 19. Licence
 
-Not yet decided; see the open decisions in PLAN.md.
+MIT; see [LICENSE](LICENSE).
 
-The instruction tables are generated from Intel XED's data files, which are
-Apache-2.0. `dizam.h` carries that licence text and a notice that its tables are
-derived from XED and modified; keep both when you copy the file. That combines cleanly
-with MIT, BSD or Zlib. It may not be compatible with GPLv2-only projects such
-as Linux kernel modules; get advice before relying on that combination.
+The instruction tables in `dizam.h` are derived from Intel XED's data files,
+modified. XED is Apache-2.0. The header carries both licence texts, so copying
+that one file is enough; keep them when you do. Apache-2.0 is generally treated
+as incompatible with GPLv2-only code such as the Linux kernel, so take advice
+before shipping dizam inside a GPLv2-only project.
