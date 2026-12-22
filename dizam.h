@@ -8,8 +8,7 @@
  * dz_fill, dz_ops, dz_detail, dz_target, dz_format, dz_mnem_name,
  * dz_reg_name, dz_mnem_find, dz_version, the operand constructors and the dz_enc / dz_emit macros.
  * Declared but not yet defined: dz_mods, the encoder, the emitter and the
- * relocation helpers.  See README.md for the contract and PLAN.md for the
- * build order.
+ * relocation helpers.  See README.md for the contract.
  *
  *   #define DZ_IMPLEMENTATION      in exactly one translation unit
  *   #include "dizam.h"
@@ -39,7 +38,7 @@
 #define DZ_INLINE static inline
 #endif
 
-/* constructors and by-value wrappers: always inlined, never DZ__FN (PLAN 9) */
+/* constructors and by-value wrappers: always inlined, never DZ__FN */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define DZ__AINLINE static __forceinline
 #elif defined(__GNUC__) || defined(__clang__)
@@ -49,7 +48,7 @@
 #endif
 
 /*
- * DZ__FN goes on every implementation function definition (PLAN 9).  It stops
+ * DZ__FN goes on every implementation function definition.  It stops
  * the compiler turning loops into memset/memcpy calls and adding a stack
  * cookie.  DZ_FN_ATTR lets the user append more (notrace, noinstr).
  */
@@ -422,7 +421,7 @@ enum {
 #define DZ_EVEX	   0x00100000u
 #define DZ_MASK(k) ((dz_u32)(k) << 21)
 #define DZ_ZERO	   0x01000000u
-#define DZ_DFV(v)  ((dz_u32)(v) << 21) /* shares bits with DZ_MASK + DZ_ZERO (PLAN 8.1) */
+#define DZ_DFV(v)  ((dz_u32)(v) << 21) /* shares bits with DZ_MASK + DZ_ZERO */
 #define DZ_SAE	   0x02000000u
 #define DZ_ER_RN   0x08000000u
 #define DZ_ER_RD   0x0a000000u
@@ -3663,8 +3662,8 @@ DZ__AINLINE int dz__m6(DZ__M_HEAD, struct dz_op a, struct dz_op b, struct dz_op 
 
 /*
  * Implemented so far: decoding, operands and text.  The tables are spliced
- * between DZ_TABLES_BEGIN and DZ_TABLES_END by tools/dz_gen.py (PLAN.md,
- * section 6), together with the accessor macros DZ__T_*: the only code
+ * between DZ_TABLES_BEGIN and DZ_TABLES_END by tools/dz_gen.py,
+ * together with the accessor macros DZ__T_*: the only code
  * that knows how a table is laid out.  The code after DZ_TABLES_END reads
  * the tables through those macros and nothing else.
  */
@@ -8497,8 +8496,8 @@ DZ_API DZ__FN dz_u32 dz_version(void)
 #ifndef DZ_NO_DECODER
 
 /*
- * DZ__NOINL keeps the stages of dz_decode in frames of their own (PLAN 4:
- * frames under 256 bytes), and the slow and failure paths out of line so
+ * DZ__NOINL keeps the stages of dz_decode in frames of their own
+ * (each under 256 bytes), and the slow and failure paths out of line so
  * that the fast paths save no register for them.
  */
 #if defined(__GNUC__) || defined(__clang__)
@@ -8625,7 +8624,7 @@ static DZ__FN void dz__st64(dz_u8 *p, dz_u64 v)
 	(0x10u << 6 * DZ__SK_MODRM1 | 0x10u << 6 * DZ__SK_IBIB | 0x11u << 6 * DZ__SK_3DNOW | \
 	 0x10u << 6 * DZ__SK_UD0 | 0x07u << 6 * DZ__SK_JMPABS)
 
-/* the table formats this code is written against (PLAN 11.2) */
+/* the table formats this code is written against */
 DZ__CHK(t_lt, DZ__LT_MODRM == 0x10 && DZ__LT_PREFIX == 0x20 && DZ__LT_REX == 0x40 &&
 		      DZ__LT_ESC == 0x60 && DZ__LT_SPECIAL == 0x80 && DZ__LT_NONE == 0xe0 &&
 		      DZ__LT_ROW_MAP1 == 2 && DZ__LT_ROW_M64 == 1 &&
@@ -8648,7 +8647,7 @@ DZ__CHK(t_flg, DZ_F_NO_HINTS >> 1 == DZ_F_NO_CET && DZ_F_NO_HINTS >> 3 == DZ_F_M
 		       DZ_PFX_REX2 == 0x200);
 
 /*
- * PLAN 7.1: fewer than DZ__WIN readable bytes are gathered into a zeroed
+ * Fewer than DZ__WIN readable bytes are gathered into a zeroed
  * window with overlapping fixed-width copies.  Nothing at or beyond p + n is
  * read; a result that needed such a byte comes out longer than n and is
  * reported as DZ_E_TRUNC by the caller.  1 <= n < DZ__WIN.
@@ -8677,7 +8676,7 @@ static DZ__NOINL DZ__FN void dz__win_fill(dz_u8 *w, const dz_u8 *p, dz_usize n)
 }
 
 /*
- * The front end of PLAN 7.2 over the 8 bytes at p: at most one of
+ * The front end over the 8 bytes at p: at most one of
  * 64 65 66 F0 F2 F3, then REX (64-bit mode), then 0F, then the opcode.
  * Both places REX can be at and all three places 0F can be at are tested
  * side by side and the answer is picked with masks, which keeps the chain
@@ -8799,7 +8798,7 @@ static DZ__FN dz_u32 dz__shape(dz_u32 smi, dz_u32 op)
 }
 
 /*
- * PLAN 7.3: the general parser.  p has DZ__WIN readable bytes (zero beyond
+ * The general parser.  p has DZ__WIN readable bytes (zero beyond
  * avail).  Returns the length or DZ_E_*, and fills *st.
  */
 static DZ__NOINL DZ__FN int dz__parse(struct dz__st *st, const dz_u8 *p, dz_usize avail,
@@ -9107,7 +9106,7 @@ static DZ__NOINL DZ__FN int dz__fail(struct dz_insn *insn, int ret, dz_u32 err)
 }
 
 /*
- * PLAN 7.4, identification: root -> shape -> at most two probes -> row ->
+ * Identification: root -> shape -> at most two probes -> row ->
  * class and validity record.  Fills st->op, row, w, c and completes st->e.
  */
 DZ__STAGE DZ__FN void dz__ident(struct dz__st *st, const dz_u8 *p, dz_u32 mode, dz_u32 leg)
@@ -9179,7 +9178,7 @@ DZ__STAGE DZ__FN void dz__ident(struct dz__st *st, const dz_u8 *p, dz_u32 mode, 
 	st->c = c;
 }
 
-/* PLAN 7.4, the fields: writes all 48 bytes of *insn */
+/* The fields: writes all 48 bytes of *insn */
 DZ__STAGE DZ__FN int dz__fill(struct dz_insn *insn, const dz_u8 *p, const struct dz__st *st,
 			      dz_u32 mode, dz_u32 leg)
 {
@@ -9439,7 +9438,7 @@ DZ__STAGE DZ__FN int dz__decode(struct dz_insn *insn, const void *buf, dz_usize 
 	DZ__HEAD_NP(p);
 	if (dz__unlikely(la >= 0x20)) /* prefix, escape, special, no form */
 		return dz__decode_slow(insn, p, avail, mode | (part ? DZ__PART : 0));
-	/* PLAN 7.2, keeping what dz_len drops; n <= 15 < avail */
+	/* as the front end, keeping what dz_len drops; n <= 15 < avail */
 	t = ((mode & 3) << 2 | ((rb >> 1) & 4)) + ((mode >> 4) & 16);
 	il = DZ__T_IMMK(t, la & 15) & ~(0u - (dz_u32)(((la & 15) >= 13) & ((x & 0x3000) != 0)));
 	n = sk + 1 + il +
@@ -9647,7 +9646,7 @@ DZ__STAGE DZ__FN dz_u32 dz__slot_run(dz_u32 *at, dz_u32 aux, dz_u32 e, dz_u32 re
 /*
  * DZ_OP_* of the sources from DZ__SRC_IMM on, 4 bits each.  A constant, and
  * few comparisons below, because a compiler turns a longer chain into a jump
- * table, which is a relocation in code that must have none (PLAN 9).
+ * table, which is a relocation in code that must have none.
  */
 #define DZ__IMM_KIND 0x354333u
 DZ__CHK(t_imm, DZ__SRC_IMM == 7 && DZ__SRC_IMM2 == 8 && DZ__SRC_ONE == 9 && DZ__SRC_REL == 10 &&

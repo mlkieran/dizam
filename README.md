@@ -75,7 +75,6 @@ as a submodule. The rest of the repository is only for changing dizam itself:
 | `dz_smoke.c` | A one-file test to run on your compiler |
 | `tools/` | Generates the tables inside `dizam.h` and checks the source |
 | `tests/` | The full test suite |
-| `PLAN.md` | Design notes and measurements |
 
 It is MIT licensed. The tables come from Intel XED (Apache-2.0). Both licence
 texts are at the end of `dizam.h`, so keep them there when you copy it.
@@ -90,8 +89,6 @@ rely on it, know that:
   `DZ_CFG_*` macros do nothing yet. Section 13 says which.
 - It can only disassemble. The header declares an encoder that is not written.
 - The API may still change before the first release.
-
-[PLAN.md](PLAN.md) has the design, the measurements and the open work.
 
 ## Contents
 
@@ -243,7 +240,7 @@ with behaviour flags.
 
 | Flag | Effect |
 |---|---|
-| `DZ_F_AMD` | Model AMD where the vendors differ: `66` before a near branch in 64-bit mode gives a 16-bit displacement, and `0F FF` (UD0) has no ModRM byte (per AMD's manual; not yet cross-checked, see PLAN.md section 13). Default is Intel behaviour. |
+| `DZ_F_AMD` | Model AMD where the vendors differ: `66` before a near branch in 64-bit mode gives a 16-bit displacement, and `0F FF` (UD0) has no ModRM byte (per AMD's manual; not yet cross-checked). Default is Intel behaviour. |
 | `DZ_F_STRICT` | **No effect yet.** Will reject everything real hardware would fault on (`#UD`): illegal `LOCK`, forbidden prefixes and the like. |
 | `DZ_F_LAX` | `dz_decode` returns the length even when no instruction matches, with `mnem = DZ_MN_INVALID`. Useful when only the length matters. |
 | `DZ_F_NO_APX` | Treat `D5` (REX2), EVEX map 4 and the EVEX forms of promoted VEX instructions as invalid. The EVEX bits that select `r16`..`r31` are not rejected yet. |
@@ -748,7 +745,7 @@ lower case.
 `dizam.h` also declares an encoder (`dz_enc`), an emitter with labels
 (`struct dz_asm`) and helpers that move or patch code (`dz_reloc`, `dz_jmp_to`,
 `dz_retarget`). None of them has an implementation: a program that calls one
-does not link. The intended API is in PLAN.md, appendix A.
+does not link.
 
 ## 10. Memory use
 
@@ -802,7 +799,7 @@ The header is written so that the compiler has nothing to call:
 
 This is checked, not assumed. `tools/dz_audit.py` compiles the header in 305
 combinations of compiler, target and options and fails on any undefined symbol,
-any relocation in the tables or any indirect jump. See PLAN.md, section 9. The
+any relocation in the tables or any indirect jump. The
 kernel, driver and UEFI notes below follow from that; no complete driver or
 module has been built yet.
 
