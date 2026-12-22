@@ -4,23 +4,81 @@ A single-header x86 / x86-64 disassembler for C and C++. No C runtime, no
 allocation, no `#include`. It covers every instruction in Intel's own database,
 AVX-512, AVX10 and APX included, and never reads past the buffer you give it.
 
-```c
-#define DZ_IMPLEMENTATION
-#include "dizam.h"
-
-struct dz_insn insn;
-char txt[DZ_FMT_MAX];
-
-if (dz_decode(&insn, ptr, avail, DZ_64) > 0)
-	dz_format(txt, sizeof(txt), &insn, addr, DZ_FMT_INTEL);
-/* 48 8B 44 24 08  ->  "mov rax, [rsp+0x8]" */
-```
-
 | | |
 |---|---|
 | Speed, one core | 7.5 ns to find a length, 11 ns to identify an instruction, 18 ns to decode it fully |
-| Size | 42 to 98 KB in the finished program |
+| Size | 4 KB for lengths only, 98 KB with everything |
 | Memory | No heap, no writable globals, at most 256 bytes of stack per function |
+
+## Use it in your project
+
+You need one file, [`dizam.h`](dizam.h). There is nothing to build or link.
+
+1. [Download `dizam.h`](https://raw.githubusercontent.com/mlkieran/dizam/main/dizam.h)
+   and put it next to your source:
+
+   ```
+   curl -LO https://raw.githubusercontent.com/mlkieran/dizam/main/dizam.h
+   ```
+
+2. In one `.c` or `.cpp` file, define `DZ_IMPLEMENTATION` before including it.
+   In any other file, include it without the define.
+
+3. Compile as usual. This is a complete program:
+
+```c
+#include <stdio.h>
+
+#define DZ_IMPLEMENTATION
+#include "dizam.h"
+
+int main(void)
+{
+	static const unsigned char code[] = {
+		0x48, 0x8b, 0x44, 0x24, 0x08,   /* mov rax, [rsp+0x8] */
+		0x48, 0x85, 0xc0,               /* test rax, rax */
+		0xc3                            /* ret */
+	};
+	struct dz_insn insn;
+	char txt[DZ_FMT_MAX];
+	dz_usize off = 0;
+
+	while (off < sizeof(code)) {
+		int n = dz_decode(&insn, code + off, sizeof(code) - off, DZ_64);
+
+		if (n < 0)
+			return 1;
+		dz_format(txt, sizeof(txt), &insn, 0x1000 + off, DZ_FMT_INTEL);
+		printf("%s\n", txt);
+		off += n;
+	}
+	return 0;
+}
+```
+
+```
+$ gcc main.c -o main && ./main
+mov rax, [rsp+0x8]
+test rax, rax
+ret
+```
+
+Only need instruction lengths, for hooking? Add `#define DZ_LEN_ONLY` above
+`DZ_IMPLEMENTATION` and call `dz_len()`.
+
+**Forking.** Fork it and include `dizam.h` from your fork, or add the repository
+as a submodule. The rest of the repository is only for changing dizam itself:
+
+| Path | What it is |
+|---|---|
+| `dizam.h` | The library |
+| `dz_smoke.c` | A one-file test to run on your compiler |
+| `tools/` | Generates the tables inside `dizam.h` and checks the source |
+| `tests/` | The full test suite |
+| `PLAN.md` | Design notes and measurements |
+
+It is MIT licensed. The tables come from Intel XED (Apache-2.0). Both licence
+texts are at the end of `dizam.h`, so keep them there when you copy it.
 
 **Status.** The decoder and the text output are complete and tested. Before you
 rely on it, know that:
@@ -149,7 +207,8 @@ and nothing needs to be linked.
   inside a single translation unit. Using `DZ_STATIC` in several files gives
   each one its own copy of the tables. `static` does not mean inlined: GCC and
   Clang keep dizam's functions out of line because of the attributes that stop
-  runtime-call generation.
+  runtime-call generation. With `-Wall` it also warns about the functions you
+  do not use.
 - The header includes nothing. Integer types are derived from compiler
   predefines. `#define DZ_USE_STDINT` takes them from `<stdint.h>` and
   `<stddef.h>` instead.
@@ -699,7 +758,7 @@ does not link. The intended API is in PLAN.md, appendix A.
 | Writable globals | None |
 | Stack | At most 256 bytes in any one function, no recursion |
 | Your side | 48 bytes per `struct dz_insn`; 80 for five operands; 48 for `struct dz_info`; up to 192 for text |
-| Read-only data and code | 42 to 98 KB in the program, by configuration (section 16) |
+| Read-only data and code | 4 to 98 KB in the program, by configuration (section 16) |
 
 ## 11. AVX-512 and APX
 
@@ -863,7 +922,7 @@ Dropping parts to save space:
 |---|---|
 | `DZ_NO_FORMAT` | `dz_format`, the name functions and their tables |
 | `DZ_NO_DETAIL` | The above, `dz_ops`, `dz_detail` and their tables |
-| `DZ_LEN_ONLY` | Everything except `dz_len`. The decode tables still come along for now (section 16) |
+| `DZ_LEN_ONLY` | Everything except `dz_len` |
 
 Extras:
 
@@ -1003,11 +1062,10 @@ What dizam adds to a finished program (x86-64 Windows, clang `-Os`):
 | Everything | 98 KB |
 | `DZ_NO_FORMAT` | 74 KB |
 | `DZ_NO_DETAIL` | 46 KB |
-| `DZ_LEN_ONLY` | 42 KB |
+| `DZ_LEN_ONLY` | 4 KB |
 
 Most of that is one table object, so its size follows the macros and not which
-functions you call. `DZ_LEN_ONLY` needs only about 2 KB of the tables; dropping
-the rest is planned. Define `DZ_IMPLEMENTATION` in one file only, or each copy
+functions you call. Define `DZ_IMPLEMENTATION` in one file only, or each copy
 adds the tables again.
 
 | Structure | Bytes |
